@@ -7,7 +7,6 @@
 #include <math.h>
 #include <string.h>
 
-
 static inline float deg_to_rad(float deg)
 {
     return deg * ((float) M_PI / 180.0f);
@@ -74,19 +73,19 @@ static inline void mat4_identity(PMat4 m)
 
 static inline void mat4_translate(PMat4 m, const PVec3 v)
 {
-    for(int j = 0; j < 4; j++)
+    for(int i = 0; i < 4; i++)
     {
-        m[3][j] += m[0][j] * v[0] + m[1][j] * v[1] + m[2][j] * v[2];
+        m[i][3] += m[i][0] * v[0] + m[i][1] * v[1] + m[i][2] * v[2];
     }
 }
 
 static inline void mat4_scale(PMat4 m, const PVec3 v)
 {
-    for(int j = 0; j < 4; j++)
+    for(int i = 0; i < 4; i++)
     {
-        m[0][j] *= v[0];
-        m[1][j] *= v[1];
-        m[2][j] *= v[2];
+        m[i][0] *= v[0];
+        m[i][1] *= v[1];
+        m[i][2] *= v[2];
     }
 }
 
@@ -102,25 +101,14 @@ static inline void mat4_look_at(const PVec3 eye, const PVec3 center, const PVec3
     PVec3 u;
     vec3_cross(s, f, u);
 
-    dst[0][0] = s[0];
-    dst[0][1] = u[0];
-    dst[0][2] = -f[0];
-    dst[0][3] = 0.0f;
+    const PMat4 view = {
+        {s[0], s[1], s[2], -vec3_dot(s, eye)},
+        {u[0], u[1], u[2], -vec3_dot(u, eye)},
+        {-f[0], -f[1], -f[2], vec3_dot(f, eye)},
+        {0.0f, 0.0f, 0.0f, 1.0f},
+    };
 
-    dst[1][0] = s[1];
-    dst[1][1] = u[1];
-    dst[1][2] = -f[1];
-    dst[1][3] = 0.0f;
-
-    dst[2][0] = s[2];
-    dst[2][1] = u[2];
-    dst[2][2] = -f[2];
-    dst[2][3] = 0.0f;
-
-    dst[3][0] = -vec3_dot(s, eye);
-    dst[3][1] = -vec3_dot(u, eye);
-    dst[3][2] = vec3_dot(f, eye);
-    dst[3][3] = 1.0f;
+    memcpy(dst, view, sizeof(view));
 }
 
 #endif

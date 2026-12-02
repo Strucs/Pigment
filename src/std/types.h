@@ -24,7 +24,16 @@ extern "C" {
 typedef float PVec2[2];
 typedef float PVec3[3];
 typedef float PVec4[4];
+
+/**
+ * @brief Row-major 3x3 matrix indexed as matrix[row][column].
+ */
 typedef float PMat3[3][3];
+
+/**
+ * @brief Row-major 4x4 matrix indexed as matrix[row][column],
+ * for multiplication with column vectors.
+ */
 typedef float PMat4[4][4];
 
 #define P_MAT4_IDENTITY           \

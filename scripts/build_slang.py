@@ -56,7 +56,7 @@ def compile_slang_to_spv(
         profile,
         "-emit-spirv-directly",
         "-fvk-use-entrypoint-name",
-        "-matrix-layout-column-major",
+        "-matrix-layout-row-major",
         "-o",
         dst,
     ]

@@ -369,11 +369,11 @@ static PResult process_node(Pigment* pigment, PGltfMesh* asset, cgltf_data* data
 {
     if(node->mesh)
     {
-        float world[16];
+        float world_columns[16];
         uint32_t this_node_idx;
         cgltf_mesh* gltf_mesh = NULL;
 
-        cgltf_node_transform_world(node, world);
+        cgltf_node_transform_world(node, world_columns);
 
         PResult res = P_ARRAY_RESERVE_CACHE(pigment, asset->node_transforms, asset->node_count, asset->node_capacity, 1, DEFAULT_CAPACITY);
         if(res != PIGMENT_SUCCESS)
@@ -382,7 +382,14 @@ static PResult process_node(Pigment* pigment, PGltfMesh* asset, cgltf_data* data
         }
 
         this_node_idx = asset->node_count;
-        memcpy(asset->node_transforms[asset->node_count], world, sizeof(PMat4));
+        for(size_t row = 0; row < 4; row++)
+        {
+            for(size_t column = 0; column < 4; column++)
+            {
+                asset->node_transforms[this_node_idx][row][column] = world_columns[column * 4 + row];
+            }
+        }
+
         asset->node_count++;
 
         gltf_mesh = node->mesh;

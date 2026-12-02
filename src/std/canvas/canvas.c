@@ -24,6 +24,7 @@
 #include "pigment/std/instances.h"
 
 #include <stdatomic.h>
+#include <string.h>
 
 #include "ndc_vert_spv.h"
 #include "ndc_frag_spv.h"
@@ -32,7 +33,7 @@
 #define FULL_UV ((const float[4]) {0.0f, 0.0f, 1.0f, 1.0f})
 
 typedef struct PStdCanvasInstance {
-    float transform[4][4];
+    PMat4 transform;
     float color[4];
     float uv_rect[4];
     int32_t image_idx;
@@ -519,25 +520,13 @@ static void push_quad(Pigment* pigment, PStdCanvas* canvas, float x, float y, fl
         return;
     }
 
-    inst->transform[0][0] = w;
-    inst->transform[0][1] = 0;
-    inst->transform[0][2] = 0;
-    inst->transform[0][3] = 0;
-
-    inst->transform[1][0] = 0;
-    inst->transform[1][1] = h;
-    inst->transform[1][2] = 0;
-    inst->transform[1][3] = 0;
-
-    inst->transform[2][0] = 0;
-    inst->transform[2][1] = 0;
-    inst->transform[2][2] = 1;
-    inst->transform[2][3] = 0;
-
-    inst->transform[3][0] = x;
-    inst->transform[3][1] = y;
-    inst->transform[3][2] = 0;
-    inst->transform[3][3] = 1;
+    const PMat4 transform = {
+        {   w, 0.0f, 0.0f,    x},
+        {0.0f,    h, 0.0f,    y},
+        {0.0f, 0.0f, 1.0f, 0.0f},
+        {0.0f, 0.0f, 0.0f, 1.0f},
+    };
+    memcpy(inst->transform, transform, sizeof(transform));
 
     inst->color[0] = color[0];
     inst->color[1] = color[1];
