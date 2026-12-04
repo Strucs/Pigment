@@ -18,23 +18,24 @@ module buffer;
 
 namespace pigment.std {
     public struct Buffer<T, let access : Access = Access.Read> {
-        private Ptr<T, access, AddressSpace.Device> address;
+        private uint2 address;
 
         public Ptr<T, access, AddressSpace.Device> ptr_at(uint index)
         {
-            return address + index;
+            return reinterpret<Ptr<T, access, AddressSpace.Device>>(address) + index;
         }
 
         public __subscript(uint index)->T
         {
             get {
-                return address[index];
+                return *ptr_at(index);
             }
 
         [nonmutating]
             set {
                 static_assert(access == Access.ReadWrite, "Buffer is read-only");
-                address[index] = newValue;
+                Ptr<T, access, AddressSpace.Device> base = reinterpret<Ptr<T, access, AddressSpace.Device>>(address);
+                base[index]                              = newValue;
             }
         }
     };
