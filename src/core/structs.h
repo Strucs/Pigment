@@ -162,6 +162,7 @@ struct PWindowRenderer {
 
 struct PInstance {
     VkInstance vulkan_instance;
+    uint32_t api_version;
     ExtensionList* extensions;
     LayerList* layers;
     VkDebugUtilsMessengerEXT debug_messenger;
@@ -203,9 +204,17 @@ typedef struct PMeshShaderLimits {
     uint32_t max_multiview_view_count;
 } PMeshShaderLimits;
 
+typedef struct PDeviceCapabilities {
+    PBool extended_dynamic_state;
+    PBool extended_dynamic_state2;
+    PBool separate_depth_stencil_layouts;
+} PDeviceCapabilities;
+
 struct PDevice {
     VkPhysicalDevice physical_device;
     VkDevice logical_device;
+    uint32_t api_version;
+    PDeviceCapabilities capabilities;
     PDeviceQueue* queues;
     uint32_t queue_count;
     PQueueRange* queue_ranges;
@@ -311,6 +320,7 @@ struct PPipelineBuild {
     VkFormat* color_formats;
     uint32_t color_format_count;
     VkPipelineRenderingCreateInfoKHR rendering;
+    VkRenderPass compatible_render_pass;
     PLayout* layout;
     const char* name;
 };
@@ -330,6 +340,12 @@ struct PCommandPool {
     _Atomic uint32_t references;
 };
 
+typedef enum PRenderPassState {
+    P_RENDER_PASS_NONE = 0,
+    P_RENDER_PASS_CLASSIC,
+    P_RENDER_PASS_DYNAMIC,
+} PRenderPassState;
+
 struct PCommandBuffer {
     VkCommandBuffer buffer;
     PCommandPool* source_pool;
@@ -337,6 +353,7 @@ struct PCommandBuffer {
     uint32_t use_count;
     uint32_t use_capacity;
     PBool recording_failed;
+    PRenderPassState render_pass_state;
     // Graphics bindings are unaffected by compute pipeline binds.
     PPipelineType graphics_pipeline_type;
     PShaderStageFlags graphics_shader_stages;

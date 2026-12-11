@@ -422,7 +422,12 @@ void pigment_vk_fence_defer_destroy(Pigment* pigment, PDestroyFn destroy_fn, voi
 
 void pigment_drain_pending(Pigment* pigment)
 {
-    drain_deletion_queue(pigment, P_DELETION_ALLOW_WAIT, NULL);
+    uint64_t destroyed;
+    do
+    {
+        drain_deletion_queue(pigment, P_DELETION_ALLOW_WAIT, &destroyed);
+    }
+    while(destroyed > 0);
 }
 
 PBool pigment_try_drain_pending(Pigment* pigment)

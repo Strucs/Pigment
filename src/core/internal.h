@@ -83,6 +83,12 @@
     while(0)
 
 VkPipelineStageFlags2 pipeline_stage_to_vk(PPipelineStage stages);
+VkPipelineStageFlags legacy_pipeline_stages(VkPipelineStageFlags2 stages);
+
+PResult create_compatible_render_pass(Pigment* pigment, uint32_t color_count, const VkFormat* formats, VkFormat depth_stencil_format, VkSampleCountFlagBits samples, uint32_t view_mask, VkRenderPass* out);
+PBool begin_legacy_render_pass(Pigment* pigment, PCommandBuffer* cmd, const VkRenderingInfo* rendering, const PAttachmentRef* colors, const PAttachmentRef* depth_stencil);
+PResult prepare_legacy_inheritance(Pigment* pigment, const VkCommandBufferInheritanceRenderingInfo* rendering, VkCommandBufferInheritanceInfo* inheritance, PResourceTracker** tracker);
+
 VkPipelineBindPoint pipeline_bind_point_to_vk(PPipelineType type);
 PBool validate_multiview(Pigment* pigment, uint32_t view_mask);
 PBool shader_stages_to_vk(Pigment* pigment, PShaderStageFlags stages, VkShaderStageFlags* out);

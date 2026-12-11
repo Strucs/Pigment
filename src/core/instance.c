@@ -68,6 +68,15 @@ PInstance* create_instance(Pigment* pigment, PAppInfo* info)
         goto ERROR;
     }
 
+    uint32_t loader_version = volkGetInstanceVersion();
+    if(loader_version < VK_API_VERSION_1_1)
+    {
+        PLOG_ERROR(pigment, "Pigment requires a Vulkan 1.1 loader or newer.");
+        goto ERROR;
+    }
+
+    instance->api_version = loader_version < VK_API_VERSION_1_3 ? loader_version : VK_API_VERSION_1_3;
+
     const PVkInitInfo* vk_init = (const PVkInitInfo*) pigment->config.extra;
 
     VkResult result;
@@ -160,7 +169,7 @@ PInstance* create_instance(Pigment* pigment, PAppInfo* info)
     app_info.applicationVersion = info != NULL ? info->app_version : PIGMENT_MAKE_VERSION(0, 0, 1);
     app_info.pEngineName        = "Pigment";
     app_info.engineVersion      = VK_MAKE_VERSION(0, 0, 3);
-    app_info.apiVersion         = VK_API_VERSION_1_3;
+    app_info.apiVersion         = instance->api_version;
 
     VkInstanceCreateInfo create_info = {0};
     create_info.sType                = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO;

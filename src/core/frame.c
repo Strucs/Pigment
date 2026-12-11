@@ -312,12 +312,9 @@ void pigment_cmd_begin_swapchain_pass(Pigment* pigment, PCommandBuffer* cmd, con
 
     pigment_cmd_use_image(pigment, cmd, swapchain->image_wrappers[image_index]);
 
-    VkImageMemoryBarrier2 color_barrier = {
-        .sType               = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2,
-        .srcStageMask        = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
-        .srcAccessMask       = VK_ACCESS_2_NONE,
-        .dstStageMask        = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
-        .dstAccessMask       = VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
+    VkImageMemoryBarrier color_barrier = {
+        .sType               = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,
+        .dstAccessMask       = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT,
         .oldLayout           = VK_IMAGE_LAYOUT_UNDEFINED,
         .newLayout           = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
         .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
@@ -326,13 +323,8 @@ void pigment_cmd_begin_swapchain_pass(Pigment* pigment, PCommandBuffer* cmd, con
         .subresourceRange    = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1},
     };
 
-    VkDependencyInfo dep_color = {
-        .sType                   = VK_STRUCTURE_TYPE_DEPENDENCY_INFO,
-        .imageMemoryBarrierCount = 1,
-        .pImageMemoryBarriers    = &color_barrier,
-    };
-
-    vkCmdPipelineBarrier2(cmd->buffer, &dep_color);
+    // Match the acquisition semaphore's default wait stage.
+    vkCmdPipelineBarrier(cmd->buffer, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, 0, 0, NULL, 0, NULL, 1, &color_barrier);
 
     if(multisample)
     {
@@ -378,6 +370,7 @@ void pigment_cmd_begin_swapchain_pass(Pigment* pigment, PCommandBuffer* cmd, con
     if(swapchain_view == NULL)
     {
         PLOG_ERROR(pigment, "Failed to get swapchain image view.");
+        cmd->recording_failed = P_TRUE;
         return;
     }
 
@@ -389,6 +382,7 @@ void pigment_cmd_begin_swapchain_pass(Pigment* pigment, PCommandBuffer* cmd, con
         if(msaa_view == NULL)
         {
             PLOG_ERROR(pigment, "Failed to get multisample color view.");
+            cmd->recording_failed = P_TRUE;
             return;
         }
         color_view = msaa_view->view;
@@ -416,6 +410,7 @@ void pigment_cmd_begin_swapchain_pass(Pigment* pigment, PCommandBuffer* cmd, con
         if(depth_view == NULL)
         {
             PLOG_ERROR(pigment, "Failed to get depth view.");
+            cmd->recording_failed = P_TRUE;
             return;
         }
 
@@ -444,7 +439,24 @@ void pigment_cmd_begin_swapchain_pass(Pigment* pigment, PCommandBuffer* cmd, con
         .pStencilAttachment   = (use_depth && has_stencil) ? &stencil_attachment : NULL,
     };
 
-    vkCmdBeginRendering(cmd->buffer, &rendering_info);
+    if(pigment->device->features[P_FEATURE_DYNAMIC_RENDERING])
+    {
+        vkCmdBeginRendering(cmd->buffer, &rendering_info);
+        cmd->render_pass_state = P_RENDER_PASS_DYNAMIC;
+    }
+    else
+    {
+        PAttachmentRef color_ref = {
+            .image         = multisample ? swapchain->color_multisample[frame->slot] : swapchain->image_wrappers[image_index],
+            .resolve_image = multisample ? swapchain->image_wrappers[image_index] : NULL,
+        };
+        PAttachmentRef depth_stencil_ref = {.image = use_depth ? swapchain->depth[frame->slot] : NULL};
+        if(!begin_legacy_render_pass(pigment, cmd, &rendering_info, &color_ref, use_depth ? &depth_stencil_ref : NULL))
+        {
+            cmd->recording_failed = P_TRUE;
+            return;
+        }
+    }
 
     VkViewport viewport = {
         .x        = 0.0f,
@@ -459,13 +471,34 @@ void pigment_cmd_begin_swapchain_pass(Pigment* pigment, PCommandBuffer* cmd, con
         swapchain->extent,
     };
 
-    vkCmdSetViewportWithCount(cmd->buffer, 1, &viewport);
-    vkCmdSetScissorWithCount(cmd->buffer, 1, &scissor);
+    if(pigment->device->capabilities.extended_dynamic_state)
+    {
+        vkCmdSetViewportWithCount(cmd->buffer, 1, &viewport);
+        vkCmdSetScissorWithCount(cmd->buffer, 1, &scissor);
+    }
+    else
+    {
+        vkCmdSetViewport(cmd->buffer, 0, 1, &viewport);
+        vkCmdSetScissor(cmd->buffer, 0, 1, &scissor);
+    }
+}
+
+static void end_active_render_pass(PCommandBuffer* cmd)
+{
+    if(cmd->render_pass_state == P_RENDER_PASS_CLASSIC)
+    {
+        vkCmdEndRenderPass(cmd->buffer);
+    }
+    else
+    {
+        vkCmdEndRendering(cmd->buffer);
+    }
+    cmd->render_pass_state = P_RENDER_PASS_NONE;
 }
 
 void pigment_cmd_end_swapchain_pass(PCommandBuffer* command_buffer, const PFrame* frame)
 {
-    if(command_buffer == NULL || frame == NULL || !frame->active || frame->present_ready)
+    if(command_buffer == NULL || command_buffer->render_pass_state == P_RENDER_PASS_NONE || frame == NULL || !frame->active || frame->present_ready)
     {
         return;
     }
@@ -479,14 +512,15 @@ void pigment_cmd_end_swapchain_pass(PCommandBuffer* command_buffer, const PFrame
     uint32_t image_index = frame->image_index;
     VkCommandBuffer cmd  = command_buffer->buffer;
 
-    vkCmdEndRendering(cmd);
+    end_active_render_pass(command_buffer);
+    if(command_buffer->recording_failed)
+    {
+        return;
+    }
 
-    VkImageMemoryBarrier2 barrier_to_present = {
-        .sType               = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2,
-        .srcStageMask        = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
-        .srcAccessMask       = VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
-        .dstStageMask        = VK_PIPELINE_STAGE_2_NONE,
-        .dstAccessMask       = VK_ACCESS_2_NONE,
+    VkImageMemoryBarrier barrier_to_present = {
+        .sType               = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,
+        .srcAccessMask       = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT,
         .oldLayout           = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
         .newLayout           = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR,
         .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
@@ -494,14 +528,7 @@ void pigment_cmd_end_swapchain_pass(PCommandBuffer* command_buffer, const PFrame
         .image               = frame->swapchain->images[image_index],
         .subresourceRange    = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1},
     };
-
-    VkDependencyInfo dep = {
-        .sType                   = VK_STRUCTURE_TYPE_DEPENDENCY_INFO,
-        .imageMemoryBarrierCount = 1,
-        .pImageMemoryBarriers    = &barrier_to_present,
-    };
-
-    vkCmdPipelineBarrier2(cmd, &dep);
+    vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, 0, 0, NULL, 0, NULL, 1, &barrier_to_present);
 }
 
 void pigment_begin_render_pass(Pigment* pigment, PCommandBuffer* cmd, const PRenderPassDesc* desc)
@@ -515,10 +542,10 @@ void pigment_begin_render_pass(Pigment* pigment, PCommandBuffer* cmd, const PRen
         cmd->recording_failed = P_TRUE;
         return;
     }
-    PBool has_ds_attachment = (desc->depth_attachment.image != NULL);
-    PBool has_depth         = has_ds_attachment && (desc->depth_attachment.image->aspect & VK_IMAGE_ASPECT_DEPTH_BIT) != 0;
-    PBool has_stencil       = has_ds_attachment && (desc->depth_attachment.image->aspect & VK_IMAGE_ASPECT_STENCIL_BIT) != 0;
-    if(desc->color_count == 0 && !has_ds_attachment)
+    PBool has_depth_stencil_attachment = (desc->depth_attachment.image != NULL);
+    PBool has_depth                    = has_depth_stencil_attachment && (desc->depth_attachment.image->aspect & VK_IMAGE_ASPECT_DEPTH_BIT) != 0;
+    PBool has_stencil                  = has_depth_stencil_attachment && (desc->depth_attachment.image->aspect & VK_IMAGE_ASPECT_STENCIL_BIT) != 0;
+    if(desc->color_count == 0 && !has_depth_stencil_attachment)
     {
         return;
     }
@@ -541,7 +568,7 @@ void pigment_begin_render_pass(Pigment* pigment, PCommandBuffer* cmd, const PRen
         }
     }
 
-    if(has_ds_attachment)
+    if(has_depth_stencil_attachment)
     {
         const PAttachmentRef* ref = &desc->depth_attachment;
 
@@ -575,9 +602,9 @@ void pigment_begin_render_pass(Pigment* pigment, PCommandBuffer* cmd, const PRen
             resolve_count++;
         }
     }
-    PBool has_depth_resolve = has_ds_attachment && (desc->depth_attachment.resolve_image != NULL);
+    PBool has_depth_resolve = has_depth_stencil_attachment && (desc->depth_attachment.resolve_image != NULL);
 
-    uint32_t max_barrier_count = desc->color_count + resolve_count + (has_ds_attachment ? 1 : 0) + (has_depth_resolve ? 1 : 0);
+    uint32_t max_barrier_count = desc->color_count + resolve_count + (has_depth_stencil_attachment ? 1 : 0) + (has_depth_resolve ? 1 : 0);
     P_STACK_OR_HEAP(PImageBarrier, barriers, max_barrier_count);
     P_STACK_OR_HEAP(VkRenderingAttachmentInfo, color, desc->color_count);
 
@@ -670,17 +697,28 @@ void pigment_begin_render_pass(Pigment* pigment, PCommandBuffer* cmd, const PRen
 
     VkRenderingAttachmentInfo depth   = {0};
     VkRenderingAttachmentInfo stencil = {0};
-    if(has_ds_attachment)
+    if(has_depth_stencil_attachment)
     {
-        const PAttachmentRef* ref = &desc->depth_attachment;
-        PImage* img               = ref->image;
-        PBool preserve_depth      = (ref->load_op == P_LOAD_OP_LOAD);
+        const PAttachmentRef* ref       = &desc->depth_attachment;
+        PImage* img                     = ref->image;
+        PBool preserve_depth            = (ref->load_op == P_LOAD_OP_LOAD);
+        PSyncFlags depth_stencil_access = {
+            P_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT,
+            P_MEMORY_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT | P_MEMORY_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT,
+        };
+
+        if(has_depth_resolve)
+        {
+            depth_stencil_access.stages |= P_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
+            depth_stencil_access.access |= P_MEMORY_ACCESS_COLOR_ATTACHMENT_READ_BIT;
+        }
+
         barriers[barrier_count++] = (PImageBarrier) {
             .image       = img,
             .old_layout  = preserve_depth ? P_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT : P_IMAGE_LAYOUT_UNDEFINED,
             .new_layout  = P_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT,
-            .src         = { P_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT,                                                     P_MEMORY_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT},
-            .dst         = {P_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT, P_MEMORY_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT | P_MEMORY_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT},
+            .src         = {P_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT, P_MEMORY_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT},
+            .dst         = depth_stencil_access,
             .base_mip    = ref->mip_level,
             .mip_count   = 1,
             .base_layer  = ref->base_layer,
@@ -703,12 +741,13 @@ void pigment_begin_render_pass(Pigment* pigment, PCommandBuffer* cmd, const PRen
         VkImageView depth_resolve_view_handle = VK_NULL_HANDLE;
         if(has_depth_resolve)
         {
+            // Fixed-function depth/stencil resolves use color attachment output.
             barriers[barrier_count++] = (PImageBarrier) {
                 .image       = ref->resolve_image,
                 .old_layout  = P_IMAGE_LAYOUT_UNDEFINED,
                 .new_layout  = P_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT,
-                .src         = { P_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT,                                                     P_MEMORY_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT},
-                .dst         = {P_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT, P_MEMORY_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT | P_MEMORY_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT},
+                .src         = {P_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, P_MEMORY_ACCESS_COLOR_ATTACHMENT_WRITE_BIT},
+                .dst         = {P_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, P_MEMORY_ACCESS_COLOR_ATTACHMENT_WRITE_BIT},
                 .base_mip    = ref->resolve_mip_level,
                 .mip_count   = 1,
                 .base_layer  = ref->resolve_base_layer,
@@ -771,7 +810,16 @@ void pigment_begin_render_pass(Pigment* pigment, PCommandBuffer* cmd, const PRen
         .pDepthAttachment     = has_depth ? &depth : NULL,
         .pStencilAttachment   = has_stencil ? &stencil : NULL,
     };
-    vkCmdBeginRendering(cmd->buffer, &rendering_info);
+
+    if(pigment->device->features[P_FEATURE_DYNAMIC_RENDERING])
+    {
+        vkCmdBeginRendering(cmd->buffer, &rendering_info);
+        cmd->render_pass_state = P_RENDER_PASS_DYNAMIC;
+    }
+    else if(!begin_legacy_render_pass(pigment, cmd, &rendering_info, desc->color_attachments, has_depth_stencil_attachment ? &desc->depth_attachment : NULL))
+    {
+        goto FREE;
+    }
 
     VkViewport viewport = {
         .x        = 0.0f,
@@ -787,25 +835,41 @@ void pigment_begin_render_pass(Pigment* pigment, PCommandBuffer* cmd, const PRen
         {width, height}
     };
 
-    vkCmdSetViewportWithCount(cmd->buffer, 1, &viewport);
-    vkCmdSetScissorWithCount(cmd->buffer, 1, &scissor);
+    if(pigment->device->capabilities.extended_dynamic_state)
+    {
+        vkCmdSetViewportWithCount(cmd->buffer, 1, &viewport);
+        vkCmdSetScissorWithCount(cmd->buffer, 1, &scissor);
+    }
+    else
+    {
+        vkCmdSetViewport(cmd->buffer, 0, 1, &viewport);
+        vkCmdSetScissor(cmd->buffer, 0, 1, &scissor);
+    }
 
 FREE:
+    if(cmd->render_pass_state == P_RENDER_PASS_NONE)
+    {
+        cmd->recording_failed = P_TRUE;
+    }
     P_STACK_OR_HEAP_FREE(pigment, barriers);
     P_STACK_OR_HEAP_FREE(pigment, color);
 }
 
 void pigment_end_render_pass(Pigment* pigment, PCommandBuffer* cmd, const PRenderPassDesc* desc)
 {
-    if(pigment == NULL || cmd == NULL || desc == NULL || cmd->recording_failed)
+    if(pigment == NULL || cmd == NULL || desc == NULL || cmd->render_pass_state == P_RENDER_PASS_NONE)
     {
         return;
     }
 
-    vkCmdEndRendering(cmd->buffer);
+    end_active_render_pass(cmd);
+    if(cmd->recording_failed)
+    {
+        return;
+    }
 
-    PBool has_ds_attachment = (desc->depth_attachment.image != NULL);
-    uint32_t max_barriers   = desc->color_count * 2 + (has_ds_attachment ? 2 : 0);
+    PBool has_depth_stencil_attachment = (desc->depth_attachment.image != NULL);
+    uint32_t max_barriers              = desc->color_count * 2 + (has_depth_stencil_attachment ? 2 : 0);
     if(max_barriers == 0)
     {
         return;
@@ -867,13 +931,24 @@ void pigment_end_render_pass(Pigment* pigment, PCommandBuffer* cmd, const PRende
         }
     }
 
-    if(has_ds_attachment)
+    if(has_depth_stencil_attachment)
     {
         const PAttachmentRef* ref = &desc->depth_attachment;
 
         PImageLayout image_target = pick_end_pass_layout(ref->final_layout, ref->image, P_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT);
         if(image_target != P_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT)
         {
+            PSyncFlags depth_stencil_access = {
+                P_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT,
+                P_MEMORY_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT,
+            };
+
+            if(ref->resolve_image != NULL)
+            {
+                depth_stencil_access.stages |= P_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
+                depth_stencil_access.access |= P_MEMORY_ACCESS_COLOR_ATTACHMENT_READ_BIT;
+            }
+
             PPipelineStage dst_stage = 0;
             PMemoryAccess dst_access = 0;
             layout_to_dst_sync(image_target, &dst_stage, &dst_access);
@@ -882,8 +957,8 @@ void pigment_end_render_pass(Pigment* pigment, PCommandBuffer* cmd, const PRende
                 .image       = ref->image,
                 .old_layout  = P_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT,
                 .new_layout  = image_target,
-                .src         = {P_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT, P_MEMORY_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT},
-                .dst         = {                               dst_stage,                                         dst_access},
+                .src         = depth_stencil_access,
+                .dst         = {dst_stage, dst_access},
                 .base_mip    = ref->mip_level,
                 .mip_count   = 1,
                 .base_layer  = ref->base_layer,
@@ -904,8 +979,8 @@ void pigment_end_render_pass(Pigment* pigment, PCommandBuffer* cmd, const PRende
                     .image       = ref->resolve_image,
                     .old_layout  = P_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT,
                     .new_layout  = resolve_target,
-                    .src         = {P_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT | P_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT, P_MEMORY_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT | P_MEMORY_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT},
-                    .dst         = {                                                                           dst_stage,                                                                                             dst_access},
+                    .src         = {P_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, P_MEMORY_ACCESS_COLOR_ATTACHMENT_WRITE_BIT},
+                    .dst         = {                                   dst_stage,                                 dst_access},
                     .base_mip    = ref->resolve_mip_level,
                     .mip_count   = 1,
                     .base_layer  = ref->resolve_base_layer,
@@ -1073,6 +1148,18 @@ void pigment_cmd_set_depth(Pigment* pigment, PCommandBuffer* cmd, PBool test, PB
     {
         return;
     }
+    if(!pigment->device->capabilities.extended_dynamic_state)
+    {
+        if(test && write && (VkCompareOp) op == VK_COMPARE_OP_GREATER)
+        {
+            return;
+        }
+
+        PLOG_ERROR(pigment, "This command requires extended dynamic state.");
+        cmd->recording_failed = P_TRUE;
+        return;
+    }
+
     vkCmdSetDepthTestEnable(cmd->buffer, test ? VK_TRUE : VK_FALSE);
     vkCmdSetDepthWriteEnable(cmd->buffer, write ? VK_TRUE : VK_FALSE);
     vkCmdSetDepthCompareOp(cmd->buffer, (VkCompareOp) op);
@@ -1084,6 +1171,17 @@ void pigment_cmd_set_cull(Pigment* pigment, PCommandBuffer* cmd, PCullMode mode,
     {
         return;
     }
+    if(!pigment->device->capabilities.extended_dynamic_state)
+    {
+        if((VkCullModeFlags) mode == VK_CULL_MODE_BACK_BIT && (VkFrontFace) face == VK_FRONT_FACE_COUNTER_CLOCKWISE)
+        {
+            return;
+        }
+        PLOG_ERROR(pigment, "This command requires extended dynamic state.");
+        cmd->recording_failed = P_TRUE;
+        return;
+    }
+
     vkCmdSetCullMode(cmd->buffer, (VkCullModeFlags) mode);
     vkCmdSetFrontFace(cmd->buffer, (VkFrontFace) face);
 }
@@ -1119,6 +1217,17 @@ void pigment_cmd_set_rasterizer_discard(Pigment* pigment, PCommandBuffer* cmd, P
     {
         return;
     }
+    if(!pigment->device->capabilities.extended_dynamic_state2)
+    {
+        if(!enable)
+        {
+            return;
+        }
+        PLOG_ERROR(pigment, "This command requires extended dynamic state 2.");
+        cmd->recording_failed = P_TRUE;
+        return;
+    }
+
     vkCmdSetRasterizerDiscardEnable(cmd->buffer, enable ? VK_TRUE : VK_FALSE);
 }
 
@@ -1128,6 +1237,17 @@ void pigment_cmd_set_stencil_test(Pigment* pigment, PCommandBuffer* cmd, PBool e
     {
         return;
     }
+    if(!pigment->device->capabilities.extended_dynamic_state)
+    {
+        if(!enable)
+        {
+            return;
+        }
+        PLOG_ERROR(pigment, "This command requires extended dynamic state.");
+        cmd->recording_failed = P_TRUE;
+        return;
+    }
+
     vkCmdSetStencilTestEnable(cmd->buffer, enable ? VK_TRUE : VK_FALSE);
 }
 
@@ -1137,6 +1257,18 @@ void pigment_cmd_set_stencil_op(Pigment* pigment, PCommandBuffer* cmd, PStencilF
     {
         return;
     }
+    if(!pigment->device->capabilities.extended_dynamic_state)
+    {
+        if((VkStencilOp) fail_op == VK_STENCIL_OP_KEEP && (VkStencilOp) pass_op == VK_STENCIL_OP_KEEP
+           && (VkStencilOp) depth_fail_op == VK_STENCIL_OP_KEEP && (VkCompareOp) compare_op == VK_COMPARE_OP_ALWAYS)
+        {
+            return;
+        }
+        PLOG_ERROR(pigment, "This command requires extended dynamic state.");
+        cmd->recording_failed = P_TRUE;
+        return;
+    }
+
     vkCmdSetStencilOp(cmd->buffer, (VkStencilFaceFlags) faces, (VkStencilOp) fail_op, (VkStencilOp) pass_op, (VkStencilOp) depth_fail_op, (VkCompareOp) compare_op);
 }
 
@@ -1173,6 +1305,13 @@ void pigment_cmd_set_viewport(Pigment* pigment, PCommandBuffer* cmd, const PView
     {
         return;
     }
+    if(!pigment->device->capabilities.extended_dynamic_state && count != 1)
+    {
+        PLOG_ERROR(pigment, "Multiple viewports or scissors require extended dynamic state.");
+        cmd->recording_failed = P_TRUE;
+        return;
+    }
+
     P_STACK_OR_HEAP(VkViewport, vk_viewports, count);
     if(vk_viewports == NULL)
     {
@@ -1189,7 +1328,14 @@ void pigment_cmd_set_viewport(Pigment* pigment, PCommandBuffer* cmd, const PView
             .maxDepth = viewports[i].max_depth,
         };
     }
-    vkCmdSetViewportWithCount(cmd->buffer, count, vk_viewports);
+    if(pigment->device->capabilities.extended_dynamic_state)
+    {
+        vkCmdSetViewportWithCount(cmd->buffer, count, vk_viewports);
+    }
+    else
+    {
+        vkCmdSetViewport(cmd->buffer, 0, count, vk_viewports);
+    }
     P_STACK_OR_HEAP_FREE(pigment, vk_viewports);
 }
 
@@ -1199,6 +1345,14 @@ void pigment_cmd_set_scissor(Pigment* pigment, PCommandBuffer* cmd, const PSciss
     {
         return;
     }
+
+    if(!pigment->device->capabilities.extended_dynamic_state && count != 1)
+    {
+        PLOG_ERROR(pigment, "Multiple viewports or scissors require extended dynamic state.");
+        cmd->recording_failed = P_TRUE;
+        return;
+    }
+
     P_STACK_OR_HEAP(VkRect2D, vk_scissors, count);
     if(vk_scissors == NULL)
     {
@@ -1211,7 +1365,14 @@ void pigment_cmd_set_scissor(Pigment* pigment, PCommandBuffer* cmd, const PSciss
             .extent = {scissors[i].width, scissors[i].height},
         };
     }
-    vkCmdSetScissorWithCount(cmd->buffer, count, vk_scissors);
+    if(pigment->device->capabilities.extended_dynamic_state)
+    {
+        vkCmdSetScissorWithCount(cmd->buffer, count, vk_scissors);
+    }
+    else
+    {
+        vkCmdSetScissor(cmd->buffer, 0, count, vk_scissors);
+    }
     P_STACK_OR_HEAP_FREE(pigment, vk_scissors);
 }
 
@@ -1221,6 +1382,17 @@ void pigment_cmd_set_depth_bias(Pigment* pigment, PCommandBuffer* cmd, PBool ena
     {
         return;
     }
+    if(!pigment->device->capabilities.extended_dynamic_state2)
+    {
+        if(!enable)
+        {
+            return;
+        }
+        PLOG_ERROR(pigment, "This command requires extended dynamic state 2.");
+        cmd->recording_failed = P_TRUE;
+        return;
+    }
+
     if(enable && clamp != 0.0f && !pigment->device->features[P_FEATURE_DEPTH_BIAS_CLAMP])
     {
         PLOG_ERROR(pigment, "Nonzero depth bias clamp requires P_FEATURE_DEPTH_BIAS_CLAMP.");
@@ -1239,6 +1411,17 @@ void pigment_cmd_set_depth_bounds(Pigment* pigment, PCommandBuffer* cmd, PBool e
     {
         return;
     }
+    if(!pigment->device->capabilities.extended_dynamic_state)
+    {
+        if(!enable)
+        {
+            return;
+        }
+        PLOG_ERROR(pigment, "This command requires extended dynamic state.");
+        cmd->recording_failed = P_TRUE;
+        return;
+    }
+
     if(enable && !pigment->device->features[P_FEATURE_DEPTH_BOUNDS_TEST])
     {
         PLOG_ERROR(pigment, "Depth bounds test requires P_FEATURE_DEPTH_BOUNDS_TEST.");

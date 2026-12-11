@@ -307,6 +307,7 @@ void pigment_begin_recording(Pigment* pigment, PCommandBuffer* cmd, PCommandBuff
         vk_flags |= VK_COMMAND_BUFFER_USAGE_RENDER_PASS_CONTINUE_BIT;
     }
 
+    PResourceTracker* inheritance_tracker                         = NULL;
     VkCommandBufferInheritanceRenderingInfo rendering_inheritance = {0};
     VkCommandBufferInheritanceInfo inheritance_info               = {0};
     uint32_t color_format_count                                   = (inheritance != NULL) ? inheritance->color_format_count : 0;
@@ -347,6 +348,18 @@ void pigment_begin_recording(Pigment* pigment, PCommandBuffer* cmd, PCommandBuff
             .pNext = &rendering_inheritance,
         };
 
+        if(!pigment->device->features[P_FEATURE_DYNAMIC_RENDERING])
+        {
+            inheritance_info.pNext = NULL;
+            if((vk_flags & VK_COMMAND_BUFFER_USAGE_RENDER_PASS_CONTINUE_BIT)
+               && prepare_legacy_inheritance(pigment, &rendering_inheritance, &inheritance_info, &inheritance_tracker) != PIGMENT_SUCCESS)
+            {
+                cmd->recording_failed = P_TRUE;
+                P_STACK_OR_HEAP_FREE(pigment, color_formats);
+                return;
+            }
+        }
+
         begin_info.pInheritanceInfo = &inheritance_info;
     }
 
@@ -359,6 +372,11 @@ void pigment_begin_recording(Pigment* pigment, PCommandBuffer* cmd, PCommandBuff
     else
     {
         cmd_release_uses(pigment, cmd);
+        pigment_cmd_use(pigment, cmd, inheritance_tracker);
+    }
+    if(inheritance_tracker != NULL)
+    {
+        resource_tracker_release(pigment, inheritance_tracker);
     }
 
     P_STACK_OR_HEAP_FREE(pigment, color_formats);
@@ -546,19 +564,22 @@ PResult pigment_queue_submit(Pigment* pigment, const PSubmit* submits, uint32_t 
         total_wait_count += submits[i].wait_count;
     }
 
-    P_STACK_OR_HEAP(VkSubmitInfo2, submit_infos, submit_count);
-    P_STACK_OR_HEAP(VkCommandBufferSubmitInfo, cmd_infos, total_cmd_count);
-    P_STACK_OR_HEAP(VkSemaphoreSubmitInfo, signals, submit_count * 2);
-    P_STACK_OR_HEAP(VkSemaphoreSubmitInfo, waits, total_wait_count == 0 ? 1 : total_wait_count);
+    P_STACK_OR_HEAP(VkSubmitInfo, submit_infos, submit_count);
+    P_STACK_OR_HEAP(VkTimelineSemaphoreSubmitInfo, timeline_infos, submit_count);
+    P_STACK_OR_HEAP(VkCommandBuffer, buffers, total_cmd_count);
+    P_STACK_OR_HEAP(VkSemaphore, signals, submit_count * 2);
+    P_STACK_OR_HEAP(uint64_t, signal_values, submit_count * 2);
+    P_STACK_OR_HEAP(VkSemaphore, waits, total_wait_count);
+    P_STACK_OR_HEAP(uint64_t, wait_values, total_wait_count);
+    P_STACK_OR_HEAP(VkPipelineStageFlags, wait_stages, total_wait_count);
     P_STACK_OR_HEAP(PSubmitHandle, handles, submit_count);
-    if(submit_infos == NULL || cmd_infos == NULL || signals == NULL || waits == NULL || handles == NULL)
+
+    PResult status = PIGMENT_ERROR_OUT_OF_MEMORY;
+    if(submit_infos == NULL || timeline_infos == NULL || buffers == NULL || signals == NULL
+       || signal_values == NULL || handles == NULL
+       || (total_wait_count > 0 && (waits == NULL || wait_values == NULL || wait_stages == NULL)))
     {
-        P_STACK_OR_HEAP_FREE(pigment, submit_infos);
-        P_STACK_OR_HEAP_FREE(pigment, cmd_infos);
-        P_STACK_OR_HEAP_FREE(pigment, signals);
-        P_STACK_OR_HEAP_FREE(pigment, waits);
-        P_STACK_OR_HEAP_FREE(pigment, handles);
-        return PIGMENT_ERROR_OUT_OF_MEMORY;
+        goto FREE;
     }
 
     uint32_t cmd_offset  = 0;
@@ -571,70 +592,68 @@ PResult pigment_queue_submit(Pigment* pigment, const PSubmit* submits, uint32_t 
 
         for(uint32_t j = 0; j < submits[i].cmd_count; j++)
         {
-            cmd_infos[cmd_offset + j] = (VkCommandBufferSubmitInfo) {
-                .sType         = VK_STRUCTURE_TYPE_COMMAND_BUFFER_SUBMIT_INFO,
-                .commandBuffer = submits[i].cmds[j]->buffer,
-            };
+            buffers[cmd_offset + j] = submits[i].cmds[j]->buffer;
         }
 
         for(uint32_t j = 0; j < submits[i].wait_count; j++)
         {
             const PSubmitWait* wait = &submits[i].waits[j];
             PSubmitHandle handle    = wait->type == P_SUBMIT_WAIT_LOCAL ? handles[wait->source_index] : wait->handle;
-            PPipelineStage stage    = (wait->stage != P_PIPELINE_STAGE_NONE) ? wait->stage : P_PIPELINE_STAGE_ALL_COMMANDS_BIT;
-            waits[wait_offset + j]  = (VkSemaphoreSubmitInfo) {
-                .sType     = VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO,
-                .semaphore = handle.queue->timeline,
-                .value     = handle.value,
-                .stageMask = pipeline_stage_to_vk(stage),
-            };
+            PPipelineStage stage    = wait->stage != P_PIPELINE_STAGE_NONE ? wait->stage : P_PIPELINE_STAGE_ALL_COMMANDS_BIT;
+
+            waits[wait_offset + j]       = handle.queue->timeline;
+            wait_values[wait_offset + j] = handle.value;
+            wait_stages[wait_offset + j] = legacy_pipeline_stages(pipeline_stage_to_vk(stage));
         }
 
         uint32_t wait_count = submits[i].wait_count;
         PFrame* frame       = submits[i].frame;
         if(submits[i].wait_acquire)
         {
-            PPipelineStage stage              = submits[i].acquire_stage;
-            waits[wait_offset + wait_count++] = (VkSemaphoreSubmitInfo) {
-                .sType     = VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO,
-                .semaphore = frame->sync->acquisitions[frame->slot].semaphore,
-                .stageMask = stage != P_PIPELINE_STAGE_NONE ? pipeline_stage_to_vk(stage) : VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT,
-            };
+            uint32_t wait_index     = wait_offset + wait_count++;
+            PPipelineStage stage    = submits[i].acquire_stage;
+            waits[wait_index]       = frame->sync->acquisitions[frame->slot].semaphore;
+            wait_values[wait_index] = 0;
+            wait_stages[wait_index] = stage != P_PIPELINE_STAGE_NONE
+                                          ? legacy_pipeline_stages(pipeline_stage_to_vk(stage))
+                                          : VK_PIPELINE_STAGE_ALL_COMMANDS_BIT;
         }
-
-        signals[i * 2] = (VkSemaphoreSubmitInfo) {
-            .sType     = VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO,
-            .semaphore = queue->timeline,
-            .value     = this_value,
-            .stageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT,
-        };
 
         uint32_t signal_count = 1;
+        signals[i * 2]        = queue->timeline;
+        signal_values[i * 2]  = this_value;
         if(submits[i].signal_present)
         {
-            signals[i * 2 + signal_count++] = (VkSemaphoreSubmitInfo) {
-                .sType     = VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO,
-                .semaphore = frame->sync->render_finished_semaphores[frame->image_index],
-                .stageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT,
-            };
+            signals[i * 2 + signal_count]       = frame->sync->render_finished_semaphores[frame->image_index];
+            signal_values[i * 2 + signal_count] = 0;
+            signal_count++;
         }
 
-        submit_infos[i] = (VkSubmitInfo2) {
-            .sType                    = VK_STRUCTURE_TYPE_SUBMIT_INFO_2,
-            .waitSemaphoreInfoCount   = wait_count,
-            .pWaitSemaphoreInfos      = wait_count > 0 ? &waits[wait_offset] : NULL,
-            .commandBufferInfoCount   = submits[i].cmd_count,
-            .pCommandBufferInfos      = &cmd_infos[cmd_offset],
-            .signalSemaphoreInfoCount = signal_count,
-            .pSignalSemaphoreInfos    = &signals[i * 2],
+        timeline_infos[i] = (VkTimelineSemaphoreSubmitInfo) {
+            .sType                     = VK_STRUCTURE_TYPE_TIMELINE_SEMAPHORE_SUBMIT_INFO,
+            .waitSemaphoreValueCount   = wait_count,
+            .pWaitSemaphoreValues      = wait_count > 0 ? &wait_values[wait_offset] : NULL,
+            .signalSemaphoreValueCount = signal_count,
+            .pSignalSemaphoreValues    = &signal_values[i * 2],
+        };
+
+        submit_infos[i] = (VkSubmitInfo) {
+            .sType                = VK_STRUCTURE_TYPE_SUBMIT_INFO,
+            .pNext                = &timeline_infos[i],
+            .waitSemaphoreCount   = wait_count,
+            .pWaitSemaphores      = wait_count > 0 ? &waits[wait_offset] : NULL,
+            .pWaitDstStageMask    = wait_count > 0 ? &wait_stages[wait_offset] : NULL,
+            .commandBufferCount   = submits[i].cmd_count,
+            .pCommandBuffers      = &buffers[cmd_offset],
+            .signalSemaphoreCount = signal_count,
+            .pSignalSemaphores    = &signals[i * 2],
         };
 
         cmd_offset += submits[i].cmd_count;
         wait_offset += wait_count;
     }
 
-    // Batch submits by queue to minimize while keeping the order of submits intact to
-    // reduce the number of vkQueueSubmit2 calls, which can be expensive.
+    // Batch consecutive submissions to the same queue and preserve submit order.
     VkResult result = VK_SUCCESS;
     uint32_t i      = 0;
     while(i < submit_count)
@@ -646,7 +665,7 @@ PResult pigment_queue_submit(Pigment* pigment, const PSubmit* submits, uint32_t 
             end++;
         }
 
-        result = vkQueueSubmit2(queue->queue, end - i, &submit_infos[i], VK_NULL_HANDLE);
+        result = vkQueueSubmit(queue->queue, end - i, &submit_infos[i], VK_NULL_HANDLE);
         if(device_result(pigment, result) != PIGMENT_SUCCESS)
         {
             break;
@@ -676,19 +695,23 @@ PResult pigment_queue_submit(Pigment* pigment, const PSubmit* submits, uint32_t 
         i = end;
     }
 
-    P_STACK_OR_HEAP_FREE(pigment, submit_infos);
-    P_STACK_OR_HEAP_FREE(pigment, cmd_infos);
-    P_STACK_OR_HEAP_FREE(pigment, signals);
-    P_STACK_OR_HEAP_FREE(pigment, waits);
-    P_STACK_OR_HEAP_FREE(pigment, handles);
-
-    if(device_result(pigment, result) != PIGMENT_SUCCESS)
+    status = device_result(pigment, result);
+    if(status != PIGMENT_SUCCESS)
     {
         PLOG_ERROR(pigment, "Failed to batch submit command buffers (result: %d).", result);
-        return device_result(pigment, result);
     }
 
-    return PIGMENT_SUCCESS;
+FREE:
+    P_STACK_OR_HEAP_FREE(pigment, submit_infos);
+    P_STACK_OR_HEAP_FREE(pigment, timeline_infos);
+    P_STACK_OR_HEAP_FREE(pigment, buffers);
+    P_STACK_OR_HEAP_FREE(pigment, signals);
+    P_STACK_OR_HEAP_FREE(pigment, signal_values);
+    P_STACK_OR_HEAP_FREE(pigment, waits);
+    P_STACK_OR_HEAP_FREE(pigment, wait_values);
+    P_STACK_OR_HEAP_FREE(pigment, wait_stages);
+    P_STACK_OR_HEAP_FREE(pigment, handles);
+    return status;
 }
 
 PBool pigment_submit_complete(Pigment* pigment, PSubmitHandle handle)
@@ -1017,6 +1040,7 @@ static void cmd_release_uses(Pigment* pigment, PCommandBuffer* cmd)
 
     cmd->use_count              = 0;
     cmd->recording_failed       = P_FALSE;
+    cmd->render_pass_state      = P_RENDER_PASS_NONE;
     cmd->graphics_pipeline_type = P_PIPELINE_TYPE_NONE;
     cmd->graphics_shader_stages = 0;
 }

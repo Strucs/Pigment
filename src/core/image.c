@@ -491,6 +491,14 @@ PImage* pigment_create_image(Pigment* pigment, const PImageDesc* desc)
         return NULL;
     }
 
+    const PImageUsage attachment_usage = P_IMAGE_USAGE_RENDER_COLOR | P_IMAGE_USAGE_RENDER_DEPTH;
+    if((desc->usage & P_IMAGE_USAGE_TRANSIENT_ATTACHMENT)
+       && (!(desc->usage & attachment_usage) || (desc->usage & ~(attachment_usage | P_IMAGE_USAGE_TRANSIENT_ATTACHMENT))))
+    {
+        PLOG_ERROR(pigment, "Transient image usage must be combined only with render color or render depth usage.");
+        return NULL;
+    }
+
     PImage* image = P_NEW_FOR_OBJECT(pigment, image);
     if(image == NULL)
     {
@@ -752,6 +760,10 @@ PImageUsage pigment_image_usage(PImage* image)
     if(vk & VK_IMAGE_USAGE_HOST_TRANSFER_BIT)
     {
         out |= P_IMAGE_USAGE_HOST_TRANSFER;
+    }
+    if(vk & VK_IMAGE_USAGE_TRANSIENT_ATTACHMENT_BIT)
+    {
+        out |= P_IMAGE_USAGE_TRANSIENT_ATTACHMENT;
     }
 
     return out;
@@ -1026,10 +1038,6 @@ PImageView* image_get_or_create_view(Pigment* pigment, PImage* image, const PIma
     {
         view_desc.format = (PFormat) image->vk_format;
     }
-    if(view_desc.aspect == P_IMAGE_ASPECT_INHERIT)
-    {
-        view_desc.aspect = (PImageAspect) image->aspect;
-    }
     if(view_desc.layer_count == 0)
     {
         view_desc.layer_count = image->array_layers - view_desc.base_layer;
@@ -1043,12 +1051,13 @@ PImageView* image_get_or_create_view(Pigment* pigment, PImage* image, const PIma
         view_desc.view_type = derive_view_type(image, view_desc.layer_count);
     }
 
-    PImageViewCache* cache = &image->view_cache;
+    VkImageAspectFlags vk_aspect = aspect_to_vk(view_desc.aspect, image);
+    PImageViewCache* cache       = &image->view_cache;
     for(uint32_t i = 0; i < cache->count; i++)
     {
         const PImageViewDesc* key = &cache->views[i]->desc;
         if(key->format == view_desc.format
-           && key->aspect == view_desc.aspect
+           && aspect_to_vk(key->aspect, image) == vk_aspect
            && key->view_type == view_desc.view_type
            && key->base_layer == view_desc.base_layer
            && key->layer_count == view_desc.layer_count
@@ -1059,7 +1068,6 @@ PImageView* image_get_or_create_view(Pigment* pigment, PImage* image, const PIma
         }
     }
 
-    VkImageAspectFlags vk_aspect = aspect_to_vk(view_desc.aspect, image);
     VkImageViewType vk_view_type = view_type_to_vk(view_desc.view_type);
     VkFormat vk_format           = (VkFormat) view_desc.format;
 
@@ -1164,6 +1172,10 @@ static VkImageUsageFlags translate_usage(PImageUsage usage)
     {
         out |= VK_IMAGE_USAGE_HOST_TRANSFER_BIT;
     }
+    if(usage & P_IMAGE_USAGE_TRANSIENT_ATTACHMENT)
+    {
+        out |= VK_IMAGE_USAGE_TRANSIENT_ATTACHMENT_BIT;
+    }
 
     return out;
 }
@@ -1231,6 +1243,10 @@ static PResult allocate_resources(Pigment* pigment, PImage* image, uint32_t widt
     else
     {
         alloc_info.required_flags = VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT;
+        if(image->vk_usage & VK_IMAGE_USAGE_TRANSIENT_ATTACHMENT_BIT)
+        {
+            alloc_info.preferred_flags = VK_MEMORY_PROPERTY_LAZILY_ALLOCATED_BIT;
+        }
     }
 
     if(create_vk_image(pigment, image, width, height, tiling, &alloc_info) != PIGMENT_SUCCESS)

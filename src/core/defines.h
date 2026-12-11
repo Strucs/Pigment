@@ -103,6 +103,18 @@ typedef enum PFeature {
     P_FEATURE_HOST_IMAGE_COPY,
     P_FEATURE_MEMORY_BUDGET,
 
+    // Texture sampling
+    P_FEATURE_SAMPLER_ANISOTROPY,
+
+    // Descriptor bindings
+    P_FEATURE_DESCRIPTOR_VARIABLE_COUNT,
+    P_FEATURE_DESCRIPTOR_UPDATE_UNUSED_WHILE_PENDING,
+
+    // Vulkan backend
+    P_FEATURE_DYNAMIC_RENDERING,
+    P_FEATURE_SYNCHRONIZATION2,
+    P_FEATURE_MAINTENANCE4,
+
     P_FEATURE_COUNT    // size of the device feature array
 } PFeature;
 

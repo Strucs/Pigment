@@ -28,7 +28,7 @@ static PResult shader_stage_build_from_desc(Pigment* pigment, const PShaderStage
 static void shader_stage_build_destroy(Pigment* pigment, PShaderStageBuild* build);
 static VkPipelineVertexInputStateCreateInfo configure_vertex_input_state_create_info(const VkVertexInputBindingDescription* bindings, uint32_t binding_count, const VkVertexInputAttributeDescription* attributes, uint32_t attribute_count);
 static VkPipelineInputAssemblyStateCreateInfo configure_input_assembly_state_create_info(PTopology topology, PBool primitive_restart);
-static VkPipelineViewportStateCreateInfo configure_viewport_state_create_info(void);
+static VkPipelineViewportStateCreateInfo configure_viewport_state_create_info(PBool dynamic_count);
 static VkPipelineRasterizationStateCreateInfo configure_rasterizer_state_create_info(PPolygonMode polygon_mode, PBool depth_clamp);
 static VkPipelineMultisampleStateCreateInfo configure_multisampling_state_create_info(PSampleCount sample_count, PBool sample_shading_enable, float min_sample_shading, PBool alpha_to_coverage);
 static VkPipelineDepthStencilStateCreateInfo configure_depth_stencil_state_create_info(void);
@@ -360,47 +360,53 @@ static PResult pipeline_build_from_desc(Pigment* pigment, const PPipelineDesc* d
         build->input_assembly = configure_input_assembly_state_create_info(desc->topology, desc->primitive_restart);
     }
 
-    build->viewport      = configure_viewport_state_create_info();
+    build->viewport      = configure_viewport_state_create_info(pigment->device->capabilities.extended_dynamic_state);
     build->rasterizer    = configure_rasterizer_state_create_info(desc->polygon_mode, desc->depth_clamp);
     build->multisample   = configure_multisampling_state_create_info(desc->sample_count != 0 ? desc->sample_count : P_SAMPLE_COUNT_1, desc->sample_shading_enable, desc->min_sample_shading, desc->alpha_to_coverage);
     build->depth_stencil = configure_depth_stencil_state_create_info();
     build->color_blend   = configure_color_blend_state_create_info(build->blend_attachments, build->blend_attachment_count, desc->blend_constants);
 
-    static const VkDynamicState base_dynamic_state_list[] = {
-        VK_DYNAMIC_STATE_VIEWPORT_WITH_COUNT,
-        VK_DYNAMIC_STATE_SCISSOR_WITH_COUNT,
-        VK_DYNAMIC_STATE_CULL_MODE,
-        VK_DYNAMIC_STATE_FRONT_FACE,
-        VK_DYNAMIC_STATE_LINE_WIDTH,
-        VK_DYNAMIC_STATE_DEPTH_TEST_ENABLE,
-        VK_DYNAMIC_STATE_DEPTH_WRITE_ENABLE,
-        VK_DYNAMIC_STATE_DEPTH_COMPARE_OP,
-        VK_DYNAMIC_STATE_STENCIL_TEST_ENABLE,
-        VK_DYNAMIC_STATE_STENCIL_OP,
+    VkDynamicState dynamic_states[18] = {
+        pigment->device->capabilities.extended_dynamic_state ? VK_DYNAMIC_STATE_VIEWPORT_WITH_COUNT : VK_DYNAMIC_STATE_VIEWPORT,
+        pigment->device->capabilities.extended_dynamic_state ? VK_DYNAMIC_STATE_SCISSOR_WITH_COUNT : VK_DYNAMIC_STATE_SCISSOR,
         VK_DYNAMIC_STATE_STENCIL_COMPARE_MASK,
         VK_DYNAMIC_STATE_STENCIL_WRITE_MASK,
         VK_DYNAMIC_STATE_STENCIL_REFERENCE,
-        VK_DYNAMIC_STATE_DEPTH_BIAS,
-        VK_DYNAMIC_STATE_DEPTH_BIAS_ENABLE,
-        VK_DYNAMIC_STATE_RASTERIZER_DISCARD_ENABLE
+        VK_DYNAMIC_STATE_LINE_WIDTH,
     };
-    const uint32_t base_count = (uint32_t) (sizeof(base_dynamic_state_list) / sizeof(base_dynamic_state_list[0]));
 
-    // Optional dynamic states depending on optional device features.
-    const uint32_t optional_count = pigment->device->features[P_FEATURE_DEPTH_BOUNDS_TEST] ? 2 : 0;
+    uint32_t dynamic_count = 6;
+    if(pigment->device->capabilities.extended_dynamic_state)
+    {
+        dynamic_states[dynamic_count++] = VK_DYNAMIC_STATE_CULL_MODE;
+        dynamic_states[dynamic_count++] = VK_DYNAMIC_STATE_FRONT_FACE;
+        dynamic_states[dynamic_count++] = VK_DYNAMIC_STATE_DEPTH_TEST_ENABLE;
+        dynamic_states[dynamic_count++] = VK_DYNAMIC_STATE_DEPTH_WRITE_ENABLE;
+        dynamic_states[dynamic_count++] = VK_DYNAMIC_STATE_DEPTH_COMPARE_OP;
+        dynamic_states[dynamic_count++] = VK_DYNAMIC_STATE_STENCIL_TEST_ENABLE;
+        dynamic_states[dynamic_count++] = VK_DYNAMIC_STATE_STENCIL_OP;
 
-    build->dynamic_state_count = base_count + optional_count;
-    build->dynamic_state_list  = P_NEW_ARRAY_FOR_OBJECT(pigment, build->dynamic_state_list, build->dynamic_state_count);
+        if(pigment->device->features[P_FEATURE_DEPTH_BOUNDS_TEST])
+        {
+            dynamic_states[dynamic_count++] = VK_DYNAMIC_STATE_DEPTH_BOUNDS_TEST_ENABLE;
+            dynamic_states[dynamic_count++] = VK_DYNAMIC_STATE_DEPTH_BOUNDS;
+        }
+    }
+
+    if(pigment->device->capabilities.extended_dynamic_state2)
+    {
+        dynamic_states[dynamic_count++] = VK_DYNAMIC_STATE_DEPTH_BIAS;
+        dynamic_states[dynamic_count++] = VK_DYNAMIC_STATE_DEPTH_BIAS_ENABLE;
+        dynamic_states[dynamic_count++] = VK_DYNAMIC_STATE_RASTERIZER_DISCARD_ENABLE;
+    }
+
+    build->dynamic_state_count = dynamic_count;
+    build->dynamic_state_list  = P_NEW_ARRAY_FOR_OBJECT(pigment, build->dynamic_state_list, dynamic_count);
     if(build->dynamic_state_list == NULL)
     {
         goto ERROR;
     }
-    memcpy(build->dynamic_state_list, base_dynamic_state_list, sizeof(base_dynamic_state_list));
-    if(pigment->device->features[P_FEATURE_DEPTH_BOUNDS_TEST])
-    {
-        build->dynamic_state_list[base_count + 0] = VK_DYNAMIC_STATE_DEPTH_BOUNDS_TEST_ENABLE;
-        build->dynamic_state_list[base_count + 1] = VK_DYNAMIC_STATE_DEPTH_BOUNDS;
-    }
+    memcpy(build->dynamic_state_list, dynamic_states, dynamic_count * sizeof(*dynamic_states));
     build->dynamic = configure_dynamic_state_create_info(build->dynamic_state_list, build->dynamic_state_count);
 
     if(desc->layout == NULL)
@@ -420,6 +426,15 @@ static PResult pipeline_build_from_desc(Pigment* pigment, const PPipelineDesc* d
         .depthAttachmentFormat   = format_has_depth(desc->depth_format) ? (VkFormat) desc->depth_format : VK_FORMAT_UNDEFINED,
         .stencilAttachmentFormat = format_has_stencil(desc->depth_format) ? (VkFormat) desc->depth_format : VK_FORMAT_UNDEFINED,
     };
+
+    if(!pigment->device->features[P_FEATURE_DYNAMIC_RENDERING])
+    {
+        status = create_compatible_render_pass(pigment, build->color_format_count, build->color_formats, (VkFormat) desc->depth_format, build->multisample.rasterizationSamples, desc->view_mask, &build->compatible_render_pass);
+        if(status != PIGMENT_SUCCESS)
+        {
+            goto ERROR;
+        }
+    }
 
     *out = build;
     return PIGMENT_SUCCESS;
@@ -444,6 +459,10 @@ static void pipeline_build_destroy(Pigment* pigment, PPipelineBuild* build)
         }
     }
 
+    if(build->compatible_render_pass != VK_NULL_HANDLE)
+    {
+        vkDestroyRenderPass(pigment->device->logical_device, build->compatible_render_pass, &pigment->vk_alloc);
+    }
     P_FREE(pigment, build->color_formats);
     P_FREE(pigment, build->blend_attachments);
     P_FREE(pigment, build->dynamic_state_list);
@@ -550,7 +569,7 @@ PResult pigment_create_graphic_pipelines(Pigment* pigment, PPipelineCache* cache
 
         pipeline_create_infos[i] = (VkGraphicsPipelineCreateInfo) {
             .sType               = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO,
-            .pNext               = &builds[i]->rendering,
+            .pNext               = builds[i]->compatible_render_pass == VK_NULL_HANDLE ? &builds[i]->rendering : NULL,
             .stageCount          = builds[i]->shader_stage_count,
             .pStages             = builds[i]->shader_stages,
             .pVertexInputState   = builds[i]->type == P_PIPELINE_TYPE_VERTEX ? &builds[i]->vertex_input : NULL,
@@ -562,7 +581,7 @@ PResult pigment_create_graphic_pipelines(Pigment* pigment, PPipelineCache* cache
             .pColorBlendState    = &builds[i]->color_blend,
             .pDynamicState       = &builds[i]->dynamic,
             .layout              = builds[i]->layout->layout,
-            .renderPass          = VK_NULL_HANDLE,
+            .renderPass          = builds[i]->compatible_render_pass,
             .basePipelineHandle  = VK_NULL_HANDLE,
         };
     }
@@ -808,20 +827,26 @@ void pigment_bind_pipeline(Pigment* pigment, PCommandBuffer* cmd, PPipeline* pip
     cmd->graphics_pipeline_type = pipeline->type;
     cmd->graphics_shader_stages = pipeline->stage_flags;
 
-    vkCmdSetCullMode(cmd->buffer, VK_CULL_MODE_BACK_BIT);
-    vkCmdSetFrontFace(cmd->buffer, VK_FRONT_FACE_COUNTER_CLOCKWISE);
     vkCmdSetLineWidth(cmd->buffer, 1.0f);
-    vkCmdSetDepthTestEnable(cmd->buffer, VK_TRUE);
-    vkCmdSetDepthWriteEnable(cmd->buffer, VK_TRUE);
-    vkCmdSetDepthCompareOp(cmd->buffer, VK_COMPARE_OP_GREATER);
-    vkCmdSetStencilTestEnable(cmd->buffer, VK_FALSE);
-    vkCmdSetStencilOp(cmd->buffer, VK_STENCIL_FACE_FRONT_AND_BACK, VK_STENCIL_OP_KEEP, VK_STENCIL_OP_KEEP, VK_STENCIL_OP_KEEP, VK_COMPARE_OP_ALWAYS);
-    vkCmdSetDepthBiasEnable(cmd->buffer, VK_FALSE);
-    vkCmdSetRasterizerDiscardEnable(cmd->buffer, VK_FALSE);
-    if(pigment->device->features[P_FEATURE_DEPTH_BOUNDS_TEST])
+    if(pigment->device->capabilities.extended_dynamic_state)
     {
-        vkCmdSetDepthBoundsTestEnable(cmd->buffer, VK_FALSE);
-        vkCmdSetDepthBounds(cmd->buffer, 0.0f, 1.0f);
+        vkCmdSetCullMode(cmd->buffer, VK_CULL_MODE_BACK_BIT);
+        vkCmdSetFrontFace(cmd->buffer, VK_FRONT_FACE_COUNTER_CLOCKWISE);
+        vkCmdSetDepthTestEnable(cmd->buffer, VK_TRUE);
+        vkCmdSetDepthWriteEnable(cmd->buffer, VK_TRUE);
+        vkCmdSetDepthCompareOp(cmd->buffer, VK_COMPARE_OP_GREATER);
+        vkCmdSetStencilTestEnable(cmd->buffer, VK_FALSE);
+        vkCmdSetStencilOp(cmd->buffer, VK_STENCIL_FACE_FRONT_AND_BACK, VK_STENCIL_OP_KEEP, VK_STENCIL_OP_KEEP, VK_STENCIL_OP_KEEP, VK_COMPARE_OP_ALWAYS);
+        if(pigment->device->features[P_FEATURE_DEPTH_BOUNDS_TEST])
+        {
+            vkCmdSetDepthBoundsTestEnable(cmd->buffer, VK_FALSE);
+            vkCmdSetDepthBounds(cmd->buffer, 0.0f, 1.0f);
+        }
+    }
+    if(pigment->device->capabilities.extended_dynamic_state2)
+    {
+        vkCmdSetDepthBiasEnable(cmd->buffer, VK_FALSE);
+        vkCmdSetRasterizerDiscardEnable(cmd->buffer, VK_FALSE);
     }
 }
 
@@ -904,11 +929,12 @@ static VkPipelineInputAssemblyStateCreateInfo configure_input_assembly_state_cre
     return input_assembly_state_create_info;
 }
 
-static VkPipelineViewportStateCreateInfo configure_viewport_state_create_info(void)
+static VkPipelineViewportStateCreateInfo configure_viewport_state_create_info(PBool dynamic_count)
 {
-    // viewportCount / scissorCount are dynamic via VK_DYNAMIC_STATE_*_WITH_COUNT.
     VkPipelineViewportStateCreateInfo viewport_state_create_info = {
-        .sType = VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO,
+        .sType         = VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO,
+        .viewportCount = dynamic_count ? 0 : 1,
+        .scissorCount  = dynamic_count ? 0 : 1,
     };
 
     return viewport_state_create_info;
@@ -977,7 +1003,9 @@ static VkPipelineDepthStencilStateCreateInfo configure_depth_stencil_state_creat
         .depthWriteEnable      = VK_TRUE,                  // placeholder
         .depthCompareOp        = VK_COMPARE_OP_GREATER,    // placeholder
         .depthBoundsTestEnable = VK_FALSE,                 // placeholder
-        .stencilTestEnable     = VK_FALSE,                 // placeholder
+        .stencilTestEnable     = VK_FALSE,
+        .front.compareOp       = VK_COMPARE_OP_ALWAYS,
+        .back.compareOp        = VK_COMPARE_OP_ALWAYS,
     };
 
     return depth_stencil_state_create_info;

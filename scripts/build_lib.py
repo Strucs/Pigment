@@ -12,7 +12,7 @@ SLANG_SHADERS: list[build_slang.SlangShader] = [
         name=f"{module}_{suffix}",
         include_dirs=["shaders"],
         profile=(
-            "spirv_1_5+nonuniformqualifier"
+            "spirv_1_3+nonuniformqualifier"
             if stage == "fragment"
             and module in ("default_shader", "skybox", "crt", "ndc")
             else None

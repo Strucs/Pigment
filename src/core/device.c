@@ -38,39 +38,358 @@ typedef struct ResolvedQueue {
     float priority;
 } ResolvedQueue;
 
+// The Vulkan structures may end with padding after their last feature bit.
+#define FEATURE_SIZE(type, last) (offsetof(type, last) + sizeof(VkBool32))
+#define VK11_FEATURE_SIZE FEATURE_SIZE(VkPhysicalDeviceVulkan11Features, shaderDrawParameters)
+#define VK12_FEATURE_SIZE FEATURE_SIZE(VkPhysicalDeviceVulkan12Features, subgroupBroadcastDynamicId)
+#define VK13_FEATURE_SIZE FEATURE_SIZE(VkPhysicalDeviceVulkan13Features, maintenance4)
+
 static const VkPhysicalDeviceFeatures PIGMENT_REQ_FEATURES = {
-    .samplerAnisotropy                      = VK_TRUE,
     .shaderSampledImageArrayDynamicIndexing = VK_TRUE,
 };
 
-static const VkPhysicalDeviceVulkan12Features PIGMENT_REQ_FEATURES_12 = {
-    .sType                                        = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES,
-    .descriptorIndexing                           = VK_TRUE,
-    .shaderSampledImageArrayNonUniformIndexing    = VK_TRUE,
-    .descriptorBindingVariableDescriptorCount     = VK_TRUE,
-    .descriptorBindingPartiallyBound              = VK_TRUE,
-    .descriptorBindingSampledImageUpdateAfterBind = VK_TRUE,
-    .descriptorBindingUpdateUnusedWhilePending    = VK_TRUE,
-    .runtimeDescriptorArray                       = VK_TRUE,
-    .bufferDeviceAddress                          = VK_TRUE,
-    .timelineSemaphore                            = VK_TRUE,
+typedef struct RequiredVulkan12Features {
+    const char* extension;
+    VkPhysicalDeviceVulkan12Features features;
+} RequiredVulkan12Features;
+
+// Pigment requires these Vulkan 1.2 features.
+// On Vulkan 1.1, enable the extension listed for each entry.
+static const RequiredVulkan12Features REQUIRED_VULKAN12_FEATURES[] = {
+    {
+     .extension = VK_EXT_DESCRIPTOR_INDEXING_EXTENSION_NAME,
+     .features  = {
+     .descriptorIndexing                           = VK_TRUE,
+     .shaderSampledImageArrayNonUniformIndexing    = VK_TRUE,
+     .descriptorBindingPartiallyBound              = VK_TRUE,
+     .descriptorBindingSampledImageUpdateAfterBind = VK_TRUE,
+     .runtimeDescriptorArray                       = VK_TRUE,
+     },
+     },
+    {
+     .extension = VK_KHR_BUFFER_DEVICE_ADDRESS_EXTENSION_NAME,
+     .features  = {.bufferDeviceAddress = VK_TRUE},
+     },
+    {
+     .extension = VK_KHR_TIMELINE_SEMAPHORE_EXTENSION_NAME,
+     .features  = {.timelineSemaphore = VK_TRUE},
+     },
 };
 
-static const VkPhysicalDeviceVulkan13Features PIGMENT_REQ_FEATURES_13 = {
-    .sType            = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES,
-    .dynamicRendering = VK_TRUE,
-    .synchronization2 = VK_TRUE,
-    .maintenance4     = VK_TRUE,
+enum {
+    REQUIRED_VULKAN12_GROUP_COUNT = sizeof(REQUIRED_VULKAN12_FEATURES) / sizeof(*REQUIRED_VULKAN12_FEATURES),
+};
+
+// The Vulkan11 aggregate is itself a Vulkan 1.2 structure. Use the
+// individual feature structures on a 1.1 device.
+#define DEVICE_FEATURES_11(X)                           \
+    X(storage16, storageBuffer16BitAccess)              \
+    X(storage16, uniformAndStorageBuffer16BitAccess)    \
+    X(storage16, storagePushConstant16)                 \
+    X(storage16, storageInputOutput16)                  \
+    X(multiview, multiview)                             \
+    X(multiview, multiviewGeometryShader)               \
+    X(multiview, multiviewTessellationShader)           \
+    X(variable_pointers, variablePointersStorageBuffer) \
+    X(variable_pointers, variablePointers)              \
+    X(protected_memory, protectedMemory)                \
+    X(ycbcr, samplerYcbcrConversion)                    \
+    X(draw_parameters, shaderDrawParameters)
+
+#define DEVICE_DESCRIPTOR_FEATURES(X)                               \
+    X(indexing, shaderInputAttachmentArrayDynamicIndexing)          \
+    X(indexing, shaderUniformTexelBufferArrayDynamicIndexing)       \
+    X(indexing, shaderStorageTexelBufferArrayDynamicIndexing)       \
+    X(indexing, shaderUniformBufferArrayNonUniformIndexing)         \
+    X(indexing, shaderSampledImageArrayNonUniformIndexing)          \
+    X(indexing, shaderStorageBufferArrayNonUniformIndexing)         \
+    X(indexing, shaderStorageImageArrayNonUniformIndexing)          \
+    X(indexing, shaderInputAttachmentArrayNonUniformIndexing)       \
+    X(indexing, shaderUniformTexelBufferArrayNonUniformIndexing)    \
+    X(indexing, shaderStorageTexelBufferArrayNonUniformIndexing)    \
+    X(indexing, descriptorBindingUniformBufferUpdateAfterBind)      \
+    X(indexing, descriptorBindingSampledImageUpdateAfterBind)       \
+    X(indexing, descriptorBindingStorageImageUpdateAfterBind)       \
+    X(indexing, descriptorBindingStorageBufferUpdateAfterBind)      \
+    X(indexing, descriptorBindingUniformTexelBufferUpdateAfterBind) \
+    X(indexing, descriptorBindingStorageTexelBufferUpdateAfterBind) \
+    X(indexing, descriptorBindingUpdateUnusedWhilePending)          \
+    X(indexing, descriptorBindingPartiallyBound)                    \
+    X(indexing, descriptorBindingVariableDescriptorCount)           \
+    X(indexing, runtimeDescriptorArray)
+
+#define DEVICE_FEATURES_12(X)                    \
+    DEVICE_DESCRIPTOR_FEATURES(X)                \
+    X(address, bufferDeviceAddress)              \
+    X(address, bufferDeviceAddressCaptureReplay) \
+    X(address, bufferDeviceAddressMultiDevice)   \
+    X(timeline, timelineSemaphore)
+
+#define DEVICE_FEATURES_13(X)      \
+    X(rendering, dynamicRendering) \
+    X(sync2, synchronization2)     \
+    X(maintenance4, maintenance4)
+
+typedef struct DeviceFeatureChain {
+    VkPhysicalDeviceFeatures2 features;
+    VkPhysicalDeviceVulkan11Features vk11;
+    VkPhysicalDeviceVulkan12Features vk12;
+    VkPhysicalDeviceVulkan13Features vk13;
+    VkPhysicalDevice16BitStorageFeatures storage16;
+    VkPhysicalDeviceMultiviewFeatures multiview;
+    VkPhysicalDeviceVariablePointersFeatures variable_pointers;
+    VkPhysicalDeviceProtectedMemoryFeatures protected_memory;
+    VkPhysicalDeviceSamplerYcbcrConversionFeatures ycbcr;
+    VkPhysicalDeviceShaderDrawParametersFeatures draw_parameters;
+    VkPhysicalDeviceDescriptorIndexingFeatures indexing;
+    VkPhysicalDeviceBufferDeviceAddressFeatures address;
+    VkPhysicalDeviceTimelineSemaphoreFeatures timeline;
+    VkPhysicalDeviceDynamicRenderingFeatures rendering;
+    VkPhysicalDeviceSynchronization2Features sync2;
+    VkPhysicalDeviceMaintenance4Features maintenance4;
+    VkPhysicalDeviceExtendedDynamicStateFeaturesEXT dynamic_state;
+    VkPhysicalDeviceExtendedDynamicState2FeaturesEXT dynamic_state2;
+    VkPhysicalDeviceMeshShaderFeaturesEXT mesh;
+} DeviceFeatureChain;
+
+static uint32_t device_api_version(Pigment* pigment, VkPhysicalDevice device)
+{
+    VkPhysicalDeviceProperties properties;
+    vkGetPhysicalDeviceProperties(device, &properties);
+    return properties.apiVersion < pigment->instance->api_version ? properties.apiVersion : pigment->instance->api_version;
+}
+
+static PBool device_extension_enabled(const ExtensionList* extensions, const char* name)
+{
+    return name_in_list(extensions->names, extensions->size, name);
+}
+
+static void init_device_feature_chain(DeviceFeatureChain* chain, uint32_t version, const ExtensionList* extensions)
+{
+    chain->features.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2;
+#define ADD_FEATURE(member, type)                         \
+    do                                                    \
+    {                                                     \
+        chain->member.sType   = VK_STRUCTURE_TYPE_##type; \
+        chain->member.pNext   = chain->features.pNext;    \
+        chain->features.pNext = &chain->member;           \
+    }                                                     \
+    while(0)
+
+    if(version >= VK_API_VERSION_1_2)
+    {
+        ADD_FEATURE(vk11, PHYSICAL_DEVICE_VULKAN_1_1_FEATURES);
+        ADD_FEATURE(vk12, PHYSICAL_DEVICE_VULKAN_1_2_FEATURES);
+    }
+    else
+    {
+        ADD_FEATURE(storage16, PHYSICAL_DEVICE_16BIT_STORAGE_FEATURES);
+        ADD_FEATURE(multiview, PHYSICAL_DEVICE_MULTIVIEW_FEATURES);
+        ADD_FEATURE(variable_pointers, PHYSICAL_DEVICE_VARIABLE_POINTERS_FEATURES);
+        ADD_FEATURE(protected_memory, PHYSICAL_DEVICE_PROTECTED_MEMORY_FEATURES);
+        ADD_FEATURE(ycbcr, PHYSICAL_DEVICE_SAMPLER_YCBCR_CONVERSION_FEATURES);
+        ADD_FEATURE(draw_parameters, PHYSICAL_DEVICE_SHADER_DRAW_PARAMETERS_FEATURES);
+        ADD_FEATURE(indexing, PHYSICAL_DEVICE_DESCRIPTOR_INDEXING_FEATURES);
+        ADD_FEATURE(address, PHYSICAL_DEVICE_BUFFER_DEVICE_ADDRESS_FEATURES);
+        ADD_FEATURE(timeline, PHYSICAL_DEVICE_TIMELINE_SEMAPHORE_FEATURES);
+    }
+
+    if(version >= VK_API_VERSION_1_3)
+    {
+        ADD_FEATURE(vk13, PHYSICAL_DEVICE_VULKAN_1_3_FEATURES);
+    }
+    else
+    {
+        if(device_extension_enabled(extensions, VK_KHR_DYNAMIC_RENDERING_EXTENSION_NAME))
+        {
+            ADD_FEATURE(rendering, PHYSICAL_DEVICE_DYNAMIC_RENDERING_FEATURES);
+        }
+        if(device_extension_enabled(extensions, VK_KHR_SYNCHRONIZATION_2_EXTENSION_NAME))
+        {
+            ADD_FEATURE(sync2, PHYSICAL_DEVICE_SYNCHRONIZATION_2_FEATURES);
+        }
+        if(device_extension_enabled(extensions, VK_KHR_MAINTENANCE_4_EXTENSION_NAME))
+        {
+            ADD_FEATURE(maintenance4, PHYSICAL_DEVICE_MAINTENANCE_4_FEATURES);
+        }
+        if(device_extension_enabled(extensions, VK_EXT_EXTENDED_DYNAMIC_STATE_EXTENSION_NAME))
+        {
+            ADD_FEATURE(dynamic_state, PHYSICAL_DEVICE_EXTENDED_DYNAMIC_STATE_FEATURES_EXT);
+        }
+        if(device_extension_enabled(extensions, VK_EXT_EXTENDED_DYNAMIC_STATE_2_EXTENSION_NAME))
+        {
+            ADD_FEATURE(dynamic_state2, PHYSICAL_DEVICE_EXTENDED_DYNAMIC_STATE_2_FEATURES_EXT);
+        }
+    }
+
+    if(device_extension_enabled(extensions, VK_EXT_MESH_SHADER_EXTENSION_NAME))
+    {
+        ADD_FEATURE(mesh, PHYSICAL_DEVICE_MESH_SHADER_FEATURES_EXT);
+    }
+#undef ADD_FEATURE
+}
+
+static void query_device_features(VkPhysicalDevice device, uint32_t version, const ExtensionList* extensions, DeviceFeatureChain* chain)
+{
+    init_device_feature_chain(chain, version, extensions);
+    vkGetPhysicalDeviceFeatures2(device, &chain->features);
+
+    if(version < VK_API_VERSION_1_2)
+    {
+#define READ_EXTENSION_FEATURE(member, field) chain->vk11.field = chain->member.field;
+        DEVICE_FEATURES_11(READ_EXTENSION_FEATURE)
+#undef READ_EXTENSION_FEATURE
+
+#define READ_EXTENSION_FEATURE(member, field) chain->vk12.field = chain->member.field;
+        DEVICE_FEATURES_12(READ_EXTENSION_FEATURE)
+#undef READ_EXTENSION_FEATURE
+        // EXT_descriptor_indexing has no umbrella feature bit.
+        chain->vk12.descriptorIndexing = VK_TRUE;
+    }
+
+    if(version < VK_API_VERSION_1_3)
+    {
+#define READ_EXTENSION_FEATURE(member, field) chain->vk13.field = chain->member.field;
+        DEVICE_FEATURES_13(READ_EXTENSION_FEATURE)
+#undef READ_EXTENSION_FEATURE
+    }
+}
+
+static void enable_extension_features(DeviceFeatureChain* chain, uint32_t version)
+{
+    if(version < VK_API_VERSION_1_2)
+    {
+#define WRITE_EXTENSION_FEATURE(member, field) chain->member.field = chain->vk11.field;
+        DEVICE_FEATURES_11(WRITE_EXTENSION_FEATURE)
+#undef WRITE_EXTENSION_FEATURE
+
+#define WRITE_EXTENSION_FEATURE(member, field) chain->member.field = chain->vk12.field;
+        DEVICE_FEATURES_12(WRITE_EXTENSION_FEATURE)
+#undef WRITE_EXTENSION_FEATURE
+    }
+
+    if(version < VK_API_VERSION_1_3)
+    {
+#define WRITE_EXTENSION_FEATURE(member, field) chain->member.field = chain->vk13.field;
+        DEVICE_FEATURES_13(WRITE_EXTENSION_FEATURE)
+#undef WRITE_EXTENSION_FEATURE
+    }
+}
+
+static uint32_t compatibility_extensions(uint32_t version, const VkExtensionProperties* available, uint32_t available_count, const char** names)
+{
+    uint32_t count = 0;
+    if(version < VK_API_VERSION_1_2)
+    {
+        for(size_t i = 0; i < REQUIRED_VULKAN12_GROUP_COUNT; i++)
+        {
+            names[count++] = REQUIRED_VULKAN12_FEATURES[i].extension;
+        }
+    }
+
+    if(version < VK_API_VERSION_1_3)
+    {
+        if(extension_available(available, available_count, VK_KHR_DYNAMIC_RENDERING_EXTENSION_NAME)
+           && (version >= VK_API_VERSION_1_2
+               || (extension_available(available, available_count, VK_KHR_CREATE_RENDERPASS_2_EXTENSION_NAME)
+                   && extension_available(available, available_count, VK_KHR_DEPTH_STENCIL_RESOLVE_EXTENSION_NAME))))
+        {
+            if(version < VK_API_VERSION_1_2)
+            {
+                names[count++] = VK_KHR_CREATE_RENDERPASS_2_EXTENSION_NAME;
+                names[count++] = VK_KHR_DEPTH_STENCIL_RESOLVE_EXTENSION_NAME;
+            }
+            names[count++] = VK_KHR_DYNAMIC_RENDERING_EXTENSION_NAME;
+        }
+
+        static const char* const optional[] = {
+            VK_KHR_SYNCHRONIZATION_2_EXTENSION_NAME,
+            VK_KHR_MAINTENANCE_4_EXTENSION_NAME,
+            VK_EXT_EXTENDED_DYNAMIC_STATE_EXTENSION_NAME,
+            VK_EXT_EXTENDED_DYNAMIC_STATE_2_EXTENSION_NAME,
+        };
+
+        for(size_t i = 0; i < sizeof(optional) / sizeof(*optional); i++)
+        {
+            if(extension_available(available, available_count, optional[i]))
+            {
+                names[count++] = optional[i];
+            }
+        }
+    }
+
+    return count;
+}
+
+// Keep Volk's existing dispatch scheme, using device-scoped extension
+// entry points only when their core equivalents are unavailable.
+static PBool load_compatibility_commands(Pigment* pigment, PDevice* device)
+{
+#define LOAD_COMMAND(name, suffix)                                                      \
+    do                                                                                  \
+    {                                                                                   \
+        name = (PFN_##name) vkGetDeviceProcAddr(device->logical_device, #name #suffix); \
+        if(name == NULL)                                                                \
+        {                                                                               \
+            PLOG_ERROR(pigment, "Missing Vulkan command %s.", #name #suffix);           \
+            return P_FALSE;                                                             \
+        }                                                                               \
+    }                                                                                   \
+    while(0)
+
+    if(device->api_version < VK_API_VERSION_1_2)
+    {
+        LOAD_COMMAND(vkGetBufferDeviceAddress, KHR);
+        LOAD_COMMAND(vkGetSemaphoreCounterValue, KHR);
+        LOAD_COMMAND(vkWaitSemaphores, KHR);
+    }
+
+    if(device->api_version < VK_API_VERSION_1_3)
+    {
+        if(device->features[P_FEATURE_DYNAMIC_RENDERING])
+        {
+            LOAD_COMMAND(vkCmdBeginRendering, KHR);
+            LOAD_COMMAND(vkCmdEndRendering, KHR);
+        }
+
+        if(device->features[P_FEATURE_SYNCHRONIZATION2])
+        {
+            LOAD_COMMAND(vkCmdPipelineBarrier2, KHR);
+        }
+
+        if(device->capabilities.extended_dynamic_state)
+        {
+            LOAD_COMMAND(vkCmdSetCullMode, EXT);
+            LOAD_COMMAND(vkCmdSetFrontFace, EXT);
+            LOAD_COMMAND(vkCmdSetViewportWithCount, EXT);
+            LOAD_COMMAND(vkCmdSetScissorWithCount, EXT);
+            LOAD_COMMAND(vkCmdSetDepthTestEnable, EXT);
+            LOAD_COMMAND(vkCmdSetDepthWriteEnable, EXT);
+            LOAD_COMMAND(vkCmdSetDepthCompareOp, EXT);
+            LOAD_COMMAND(vkCmdSetDepthBoundsTestEnable, EXT);
+            LOAD_COMMAND(vkCmdSetStencilTestEnable, EXT);
+            LOAD_COMMAND(vkCmdSetStencilOp, EXT);
+        }
+        if(device->capabilities.extended_dynamic_state2)
+        {
+            LOAD_COMMAND(vkCmdSetDepthBiasEnable, EXT);
+            LOAD_COMMAND(vkCmdSetRasterizerDiscardEnable, EXT);
+        }
+    }
+
+#undef LOAD_COMMAND
+    return P_TRUE;
+}
+
+enum {
+    MAX_COMPAT_EXTENSIONS = REQUIRED_VULKAN12_GROUP_COUNT + 7
 };
 
 static PBool features10_supports(const VkPhysicalDeviceFeatures* req, const VkPhysicalDeviceFeatures* available);
 static PBool features_chain_supports(const void* req, const void* available, size_t struct_size);
 static void merge_features10_or(VkPhysicalDeviceFeatures* dst, const VkPhysicalDeviceFeatures* src, const VkPhysicalDeviceFeatures* available);
 static void merge_features_chain_or(void* dst, const void* src, const void* available, size_t struct_size);
-
-static PBool check_device_extensions_supported(Pigment* pigment, VkPhysicalDevice device, const ExtensionList* required);
-static PBool is_suitable(Pigment* pigment, VkPhysicalDevice device, const ExtensionList* req_extensions, const PVkInitInfo* vk_init);
-static PResult pick_physical_device(Pigment* pigment, PDevice* device, const ExtensionList* req_extensions, const PVkInitInfo* vk_init);
+static PResult create_logical_device(Pigment* pigment, PDevice* device);
 static uint32_t resolve_queue_requests(const VkQueueFamilyProperties* queue_families, uint32_t queue_families_count, const PQueueRequest* requests, uint32_t request_count, ResolvedQueue* resolved, uint32_t* requested_per_family, PQueueRange* ranges);
 static PResult create_logical_device(Pigment* pigment, PDevice* device);
 
@@ -188,99 +507,88 @@ static void merge_features_chain_or(void* dst, const void* src, const void* avai
     }
 }
 
-static PBool check_device_extensions_supported(Pigment* pigment, VkPhysicalDevice device, const ExtensionList* required)
-{
-    uint32_t count                   = 0;
-    VkExtensionProperties* available = NULL;
-
-    VkResult result;
-    P_VK_ENUMERATE(
-        pigment,
-        result,
-        count,
-        available,
-        P_ALLOC_SCOPE_COMMAND,
-        vkEnumerateDeviceExtensionProperties(device, NULL, &count, available)
-    );
-
-    if(result != VK_SUCCESS)
-    {
-        PLOG_TRACE(pigment, "Failed to enumerate device extensions (result: %d).", result);
-        P_FREE(pigment, available);
-        return P_FALSE;
-    }
-
-    PBool extensions_found = P_TRUE;
-    for(size_t i = 0; i < required->size; i++)
-    {
-        if(!extension_available(available, count, required->names[i]))
-        {
-            extensions_found = P_FALSE;
-            break;
-        }
-    }
-
-    P_FREE(pigment, available);
-    return extensions_found;
-}
-
 static PBool is_suitable(Pigment* pigment, VkPhysicalDevice device, const ExtensionList* req_extensions, const PVkInitInfo* vk_init)
 {
-    PBool result = P_FALSE;
+    uint32_t version = device_api_version(pigment, device);
+    if(version < VK_API_VERSION_1_1)
+    {
+        PLOG_TRACE(pigment, "Device rejected: Vulkan 1.1 is required.");
+        return P_FALSE;
+    }
 
     uint32_t graphics_family = 0;
     if(!find_graphics_family(pigment, device, &graphics_family))
     {
         PLOG_TRACE(pigment, "Device rejected: no graphics queue family.");
+        return P_FALSE;
+    }
+
+    VkExtensionProperties* available_extensions = NULL;
+    uint32_t available_count                    = 0;
+
+    VkResult result;
+    P_VK_ENUMERATE(
+        pigment,
+        result,
+        available_count,
+        available_extensions,
+        P_ALLOC_SCOPE_COMMAND,
+        vkEnumerateDeviceExtensionProperties(device, NULL, &available_count, available_extensions)
+    );
+
+    PBool supported = P_FALSE;
+    if(result != VK_SUCCESS)
+    {
         goto FREE;
     }
 
-    if(!check_device_extensions_supported(pigment, device, req_extensions))
+    const char* compat_names[MAX_COMPAT_EXTENSIONS];
+    ExtensionList compat = {
+        .names = compat_names,
+        .size  = compatibility_extensions(version, available_extensions, available_count, compat_names),
+    };
+
+    for(uint32_t i = 0; i < req_extensions->size + compat.size; i++)
     {
-        PLOG_TRACE(pigment, "Device rejected: missing required extensions.");
+        const char* name = i < req_extensions->size ? req_extensions->names[i] : compat.names[i - req_extensions->size];
+        if(!extension_available(available_extensions, available_count, name))
+        {
+            PLOG_TRACE(pigment, "Device rejected: missing required extension %s.", name);
+            goto FREE;
+        }
+    }
+
+    DeviceFeatureChain available = {0};
+    query_device_features(device, version, &compat, &available);
+    if(!features10_supports(&PIGMENT_REQ_FEATURES, &available.features.features))
+    {
+        PLOG_TRACE(pigment, "Device rejected: missing required Pigment features.");
+        goto FREE;
+    }
+    for(size_t i = 0; i < REQUIRED_VULKAN12_GROUP_COUNT; i++)
+    {
+        if(!features_chain_supports(&REQUIRED_VULKAN12_FEATURES[i].features, &available.vk12, VK12_FEATURE_SIZE))
+        {
+            PLOG_TRACE(pigment, "Device rejected: missing required features from %s.", REQUIRED_VULKAN12_FEATURES[i].extension);
+            goto FREE;
+        }
+    }
+
+    if(vk_init != NULL
+       && (!features10_supports(vk_init->req_features, &available.features.features)
+           || !features_chain_supports(vk_init->req_features_11, &available.vk11, VK11_FEATURE_SIZE)
+           || !features_chain_supports(vk_init->req_features_12, &available.vk12, VK12_FEATURE_SIZE)
+           || !features_chain_supports(vk_init->req_features_13, &available.vk13, VK13_FEATURE_SIZE)))
+    {
+        PLOG_TRACE(pigment, "Device rejected: missing user-required features.");
         goto FREE;
     }
 
-    VkPhysicalDeviceVulkan11Features available_11 = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_1_FEATURES};
-    VkPhysicalDeviceVulkan12Features available_12 = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES, .pNext = &available_11};
-    VkPhysicalDeviceVulkan13Features available_13 = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES, .pNext = &available_12};
-    VkPhysicalDeviceFeatures2 available_2         = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2, .pNext = &available_13};
-    vkGetPhysicalDeviceFeatures2(device, &available_2);
-
-    if(!features10_supports(&PIGMENT_REQ_FEATURES, &available_2.features) || !features_chain_supports(&PIGMENT_REQ_FEATURES_12, &available_12, sizeof(available_12)) || !features_chain_supports(&PIGMENT_REQ_FEATURES_13, &available_13, sizeof(available_13)))
-    {
-        PLOG_TRACE(pigment, "Device rejected: missing core Pigment features.");
-        goto FREE;
-    }
-
-    if(vk_init != NULL)
-    {
-        if(!features10_supports(vk_init->req_features, &available_2.features))
-        {
-            PLOG_TRACE(pigment, "Device rejected: missing user req features (1.0).");
-            goto FREE;
-        }
-        if(!features_chain_supports(vk_init->req_features_11, &available_11, sizeof(available_11)))
-        {
-            PLOG_TRACE(pigment, "Device rejected: missing user req features (1.1).");
-            goto FREE;
-        }
-        if(!features_chain_supports(vk_init->req_features_12, &available_12, sizeof(available_12)))
-        {
-            PLOG_TRACE(pigment, "Device rejected: missing user req features (1.2).");
-            goto FREE;
-        }
-        if(!features_chain_supports(vk_init->req_features_13, &available_13, sizeof(available_13)))
-        {
-            PLOG_TRACE(pigment, "Device rejected: missing user req features (1.3).");
-            goto FREE;
-        }
-    }
-
-    result = P_TRUE;
+    supported = P_TRUE;
 
 FREE:
-    return result;
+    P_FREE(pigment, available_extensions);
+    return supported;
 }
 
 static PResult pick_physical_device(Pigment* pigment, PDevice* device, const ExtensionList* req_extensions, const PVkInitInfo* vk_init)
@@ -334,7 +642,8 @@ static PResult pick_physical_device(Pigment* pigment, PDevice* device, const Ext
     device->line_width_range[1]     = device_properties.limits.lineWidthRange[1];
     device->max_draw_indirect_count = device_properties.limits.maxDrawIndirectCount;
 
-    PLOG_INFO(pigment, "GPU picked: %s.", device_properties.deviceName);
+    device->api_version = device_api_version(pigment, device->physical_device);
+    PLOG_INFO(pigment, "GPU picked: %s (Vulkan %u.%u).", device_properties.deviceName, VK_API_VERSION_MAJOR(device->api_version), VK_API_VERSION_MINOR(device->api_version));
 
     return PIGMENT_SUCCESS;
 }
@@ -722,69 +1031,51 @@ static PResult create_logical_device(Pigment* pigment, PDevice* device)
         selected_count++;
     }
 
-    PBool has_mesh_shader_extension                      = name_in_list((const char* const*) device->extensions->names, device->extensions->size, VK_EXT_MESH_SHADER_EXTENSION_NAME);
-    VkPhysicalDeviceMeshShaderFeaturesEXT available_mesh = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MESH_SHADER_FEATURES_EXT};
-    VkPhysicalDeviceVulkan11Features available_11        = {
-        .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_1_FEATURES,
-        .pNext = has_mesh_shader_extension ? &available_mesh : NULL,
-    };
-    VkPhysicalDeviceVulkan12Features available_12 = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES, .pNext = &available_11};
-    VkPhysicalDeviceVulkan13Features available_13 = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES, .pNext = &available_12};
-    VkPhysicalDeviceFeatures2 available_2         = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2, .pNext = &available_13};
-    vkGetPhysicalDeviceFeatures2(device->physical_device, &available_2);
+    DeviceFeatureChain available = {0};
+    query_device_features(device->physical_device, device->api_version, device->extensions, &available);
 
-    device->features[P_FEATURE_WIREFRAME_RASTERIZATION] = (PBool) available_2.features.fillModeNonSolid;
-    device->features[P_FEATURE_WIDE_LINES]              = (PBool) available_2.features.wideLines;
-    device->features[P_FEATURE_DEPTH_CLAMP]             = (PBool) available_2.features.depthClamp;
-    device->features[P_FEATURE_DEPTH_BIAS_CLAMP]        = (PBool) available_2.features.depthBiasClamp;
-    device->features[P_FEATURE_DEPTH_BOUNDS_TEST]       = (PBool) available_2.features.depthBounds;
+    device->features[P_FEATURE_WIREFRAME_RASTERIZATION] = (PBool) available.features.features.fillModeNonSolid;
+    device->features[P_FEATURE_WIDE_LINES]              = (PBool) available.features.features.wideLines;
+    device->features[P_FEATURE_DEPTH_CLAMP]             = (PBool) available.features.features.depthClamp;
+    device->features[P_FEATURE_DEPTH_BIAS_CLAMP]        = (PBool) available.features.features.depthBiasClamp;
+    device->features[P_FEATURE_DEPTH_BOUNDS_TEST]       = (PBool) available.features.features.depthBounds;
 
-    device->features[P_FEATURE_MULTIVIEW]             = (PBool) available_11.multiview;
-    device->features[P_FEATURE_MESH_SHADER]           = (PBool) available_mesh.meshShader;
-    device->features[P_FEATURE_TASK_SHADER]           = (PBool) (available_mesh.meshShader && available_mesh.taskShader);
-    device->features[P_FEATURE_MULTIVIEW_MESH_SHADER] = (PBool) (available_11.multiview && available_mesh.meshShader && available_mesh.multiviewMeshShader);
-    device->features[P_FEATURE_SAMPLE_RATE_SHADING]   = (PBool) available_2.features.sampleRateShading;
-    device->features[P_FEATURE_INDEPENDENT_BLEND]     = (PBool) available_2.features.independentBlend;
+    device->features[P_FEATURE_MULTIVIEW]             = (PBool) available.vk11.multiview;
+    device->features[P_FEATURE_MESH_SHADER]           = (PBool) available.mesh.meshShader;
+    device->features[P_FEATURE_TASK_SHADER]           = (PBool) (available.mesh.meshShader && available.mesh.taskShader);
+    device->features[P_FEATURE_MULTIVIEW_MESH_SHADER] = (PBool) (available.vk11.multiview && available.mesh.meshShader && available.mesh.multiviewMeshShader);
+    device->features[P_FEATURE_SAMPLE_RATE_SHADING]   = (PBool) available.features.features.sampleRateShading;
+    device->features[P_FEATURE_INDEPENDENT_BLEND]     = (PBool) available.features.features.independentBlend;
 
-    device->features[P_FEATURE_MULTI_DRAW_INDIRECT]          = (PBool) available_2.features.multiDrawIndirect;
-    device->features[P_FEATURE_DRAW_INDIRECT_FIRST_INSTANCE] = (PBool) available_2.features.drawIndirectFirstInstance;
-    device->features[P_FEATURE_DRAW_INDIRECT_COUNT]          = (PBool) available_12.drawIndirectCount;
+    device->features[P_FEATURE_MULTI_DRAW_INDIRECT]          = (PBool) available.features.features.multiDrawIndirect;
+    device->features[P_FEATURE_DRAW_INDIRECT_FIRST_INSTANCE] = (PBool) available.features.features.drawIndirectFirstInstance;
+    device->features[P_FEATURE_DRAW_INDIRECT_COUNT]          = (PBool) available.vk12.drawIndirectCount;
 
-    device->features[P_FEATURE_TEXTURE_COMPRESSION_BC]       = (PBool) available_2.features.textureCompressionBC;
-    device->features[P_FEATURE_TEXTURE_COMPRESSION_ETC2]     = (PBool) available_2.features.textureCompressionETC2;
-    device->features[P_FEATURE_TEXTURE_COMPRESSION_ASTC_LDR] = (PBool) available_2.features.textureCompressionASTC_LDR;
+    device->features[P_FEATURE_TEXTURE_COMPRESSION_BC]       = (PBool) available.features.features.textureCompressionBC;
+    device->features[P_FEATURE_TEXTURE_COMPRESSION_ETC2]     = (PBool) available.features.features.textureCompressionETC2;
+    device->features[P_FEATURE_TEXTURE_COMPRESSION_ASTC_LDR] = (PBool) available.features.features.textureCompressionASTC_LDR;
 
     device->features[P_FEATURE_HOST_IMAGE_COPY] = name_in_list((const char* const*) device->extensions->names, device->extensions->size, VK_EXT_HOST_IMAGE_COPY_EXTENSION_NAME);
     device->features[P_FEATURE_MEMORY_BUDGET]   = name_in_list((const char* const*) device->extensions->names, device->extensions->size, VK_EXT_MEMORY_BUDGET_EXTENSION_NAME);
 
-    VkPhysicalDeviceVulkan11Features vk11_features = {
-        .sType     = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_1_FEATURES,
-        .multiview = device->features[P_FEATURE_MULTIVIEW] ? VK_TRUE : VK_FALSE,
-    };
-    VkPhysicalDeviceVulkan12Features vk12_features = {
-        .sType             = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES,
-        .pNext             = &vk11_features,
-        .drawIndirectCount = device->features[P_FEATURE_DRAW_INDIRECT_COUNT] ? VK_TRUE : VK_FALSE,
-    };
-    VkPhysicalDeviceVulkan13Features vk13_features = {
-        .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES,
-        .pNext = &vk12_features,
-    };
+    DeviceFeatureChain enabled = {0};
+    init_device_feature_chain(&enabled, device->api_version, device->extensions);
+    enabled.vk11.multiview                                 = available.vk11.multiview;
+    enabled.vk12.drawIndirectCount                         = available.vk12.drawIndirectCount;
+    enabled.vk12.descriptorBindingVariableDescriptorCount  = available.vk12.descriptorBindingVariableDescriptorCount;
+    enabled.vk12.descriptorBindingUpdateUnusedWhilePending = available.vk12.descriptorBindingUpdateUnusedWhilePending;
+    enabled.vk13.dynamicRendering                          = available.vk13.dynamicRendering;
+    enabled.vk13.synchronization2                          = available.vk13.synchronization2;
+    enabled.vk13.maintenance4                              = available.vk13.maintenance4;
+    enabled.mesh.meshShader                                = device->features[P_FEATURE_MESH_SHADER];
+    enabled.mesh.taskShader                                = device->features[P_FEATURE_TASK_SHADER];
+    enabled.mesh.multiviewMeshShader                       = device->features[P_FEATURE_MULTIVIEW_MESH_SHADER];
+    enabled.dynamic_state.extendedDynamicState             = available.dynamic_state.extendedDynamicState;
+    enabled.dynamic_state2.extendedDynamicState2           = available.dynamic_state2.extendedDynamicState2;
 
-    void* features_head = &vk13_features;
-
-    VkPhysicalDeviceMeshShaderFeaturesEXT mesh_features = {
-        .sType               = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MESH_SHADER_FEATURES_EXT,
-        .taskShader          = device->features[P_FEATURE_TASK_SHADER] ? VK_TRUE : VK_FALSE,
-        .meshShader          = device->features[P_FEATURE_MESH_SHADER] ? VK_TRUE : VK_FALSE,
-        .multiviewMeshShader = device->features[P_FEATURE_MULTIVIEW_MESH_SHADER] ? VK_TRUE : VK_FALSE,
-    };
-
+    void* features_head = enabled.features.pNext;
     if(device->features[P_FEATURE_MESH_SHADER])
     {
-        mesh_features.pNext = features_head;
-        features_head       = &mesh_features;
-
         VkPhysicalDeviceMeshShaderPropertiesEXT mesh_properties = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MESH_SHADER_PROPERTIES_EXT};
 
         VkPhysicalDeviceProperties2 properties = {
@@ -838,50 +1129,63 @@ static PResult create_logical_device(Pigment* pigment, PDevice* device)
         features_head                          = &host_image_copy_features;
     }
 
-    VkPhysicalDeviceFeatures2 features = {
-        .sType    = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2,
-        .features = {
-                     .fillModeNonSolid           = device->features[P_FEATURE_WIREFRAME_RASTERIZATION] ? VK_TRUE : VK_FALSE,
-                     .wideLines                  = device->features[P_FEATURE_WIDE_LINES] ? VK_TRUE : VK_FALSE,
-                     .depthClamp                 = device->features[P_FEATURE_DEPTH_CLAMP] ? VK_TRUE : VK_FALSE,
-                     .depthBiasClamp             = device->features[P_FEATURE_DEPTH_BIAS_CLAMP] ? VK_TRUE : VK_FALSE,
-                     .depthBounds                = device->features[P_FEATURE_DEPTH_BOUNDS_TEST] ? VK_TRUE : VK_FALSE,
-                     .sampleRateShading          = device->features[P_FEATURE_SAMPLE_RATE_SHADING] ? VK_TRUE : VK_FALSE,
-                     .independentBlend           = device->features[P_FEATURE_INDEPENDENT_BLEND] ? VK_TRUE : VK_FALSE,
-                     .multiDrawIndirect          = device->features[P_FEATURE_MULTI_DRAW_INDIRECT] ? VK_TRUE : VK_FALSE,
-                     .drawIndirectFirstInstance  = device->features[P_FEATURE_DRAW_INDIRECT_FIRST_INSTANCE] ? VK_TRUE : VK_FALSE,
-                     .textureCompressionBC       = device->features[P_FEATURE_TEXTURE_COMPRESSION_BC] ? VK_TRUE : VK_FALSE,
-                     .textureCompressionETC2     = device->features[P_FEATURE_TEXTURE_COMPRESSION_ETC2] ? VK_TRUE : VK_FALSE,
-                     .textureCompressionASTC_LDR = device->features[P_FEATURE_TEXTURE_COMPRESSION_ASTC_LDR] ? VK_TRUE : VK_FALSE,
-                     },
-        .pNext = features_head,
+    enabled.features.pNext    = features_head;
+    enabled.features.features = (VkPhysicalDeviceFeatures) {
+        .samplerAnisotropy          = available.features.features.samplerAnisotropy,
+        .fillModeNonSolid           = device->features[P_FEATURE_WIREFRAME_RASTERIZATION] ? VK_TRUE : VK_FALSE,
+        .wideLines                  = device->features[P_FEATURE_WIDE_LINES] ? VK_TRUE : VK_FALSE,
+        .depthClamp                 = device->features[P_FEATURE_DEPTH_CLAMP] ? VK_TRUE : VK_FALSE,
+        .depthBiasClamp             = device->features[P_FEATURE_DEPTH_BIAS_CLAMP] ? VK_TRUE : VK_FALSE,
+        .depthBounds                = device->features[P_FEATURE_DEPTH_BOUNDS_TEST] ? VK_TRUE : VK_FALSE,
+        .sampleRateShading          = device->features[P_FEATURE_SAMPLE_RATE_SHADING] ? VK_TRUE : VK_FALSE,
+        .independentBlend           = device->features[P_FEATURE_INDEPENDENT_BLEND] ? VK_TRUE : VK_FALSE,
+        .multiDrawIndirect          = device->features[P_FEATURE_MULTI_DRAW_INDIRECT] ? VK_TRUE : VK_FALSE,
+        .drawIndirectFirstInstance  = device->features[P_FEATURE_DRAW_INDIRECT_FIRST_INSTANCE] ? VK_TRUE : VK_FALSE,
+        .textureCompressionBC       = device->features[P_FEATURE_TEXTURE_COMPRESSION_BC] ? VK_TRUE : VK_FALSE,
+        .textureCompressionETC2     = device->features[P_FEATURE_TEXTURE_COMPRESSION_ETC2] ? VK_TRUE : VK_FALSE,
+        .textureCompressionASTC_LDR = device->features[P_FEATURE_TEXTURE_COMPRESSION_ASTC_LDR] ? VK_TRUE : VK_FALSE,
     };
 
-    merge_features10_or(&features.features, &PIGMENT_REQ_FEATURES, NULL);
-    merge_features_chain_or(&vk12_features, &PIGMENT_REQ_FEATURES_12, NULL, sizeof(vk12_features));
-    merge_features_chain_or(&vk13_features, &PIGMENT_REQ_FEATURES_13, NULL, sizeof(vk13_features));
+    merge_features10_or(&enabled.features.features, &PIGMENT_REQ_FEATURES, NULL);
+    for(size_t i = 0; i < REQUIRED_VULKAN12_GROUP_COUNT; i++)
+    {
+        merge_features_chain_or(&enabled.vk12, &REQUIRED_VULKAN12_FEATURES[i].features, NULL, VK12_FEATURE_SIZE);
+    }
 
     if(vk_init != NULL)
     {
-        merge_features10_or(&features.features, vk_init->req_features, NULL);
-        merge_features10_or(&features.features, vk_init->opt_features, &available_2.features);
+        merge_features10_or(&enabled.features.features, vk_init->req_features, NULL);
+        merge_features10_or(&enabled.features.features, vk_init->opt_features, &available.features.features);
 
-        merge_features_chain_or(&vk11_features, vk_init->req_features_11, NULL, sizeof(vk11_features));
-        merge_features_chain_or(&vk11_features, vk_init->opt_features_11, &available_11, sizeof(vk11_features));
+        merge_features_chain_or(&enabled.vk11, vk_init->req_features_11, NULL, VK11_FEATURE_SIZE);
+        merge_features_chain_or(&enabled.vk11, vk_init->opt_features_11, &available.vk11, VK11_FEATURE_SIZE);
 
-        merge_features_chain_or(&vk12_features, vk_init->req_features_12, NULL, sizeof(vk12_features));
-        merge_features_chain_or(&vk12_features, vk_init->opt_features_12, &available_12, sizeof(vk12_features));
+        merge_features_chain_or(&enabled.vk12, vk_init->req_features_12, NULL, VK12_FEATURE_SIZE);
+        merge_features_chain_or(&enabled.vk12, vk_init->opt_features_12, &available.vk12, VK12_FEATURE_SIZE);
 
-        merge_features_chain_or(&vk13_features, vk_init->req_features_13, NULL, sizeof(vk13_features));
-        merge_features_chain_or(&vk13_features, vk_init->opt_features_13, &available_13, sizeof(vk13_features));
+        merge_features_chain_or(&enabled.vk13, vk_init->req_features_13, NULL, VK13_FEATURE_SIZE);
+        merge_features_chain_or(&enabled.vk13, vk_init->opt_features_13, &available.vk13, VK13_FEATURE_SIZE);
     }
+    enable_extension_features(&enabled, device->api_version);
+
+    device->features[P_FEATURE_SAMPLER_ANISOTROPY]                     = enabled.features.features.samplerAnisotropy;
+    device->features[P_FEATURE_DESCRIPTOR_VARIABLE_COUNT]              = enabled.vk12.descriptorBindingVariableDescriptorCount;
+    device->features[P_FEATURE_DESCRIPTOR_UPDATE_UNUSED_WHILE_PENDING] = enabled.vk12.descriptorBindingUpdateUnusedWhilePending;
+    device->features[P_FEATURE_DYNAMIC_RENDERING]                      = enabled.vk13.dynamicRendering;
+    device->features[P_FEATURE_SYNCHRONIZATION2]                       = enabled.vk13.synchronization2;
+    device->features[P_FEATURE_MAINTENANCE4]                           = enabled.vk13.maintenance4;
+    device->capabilities                                               = (PDeviceCapabilities) {
+        .extended_dynamic_state         = device->api_version >= VK_API_VERSION_1_3 || enabled.dynamic_state.extendedDynamicState,
+        .extended_dynamic_state2        = device->api_version >= VK_API_VERSION_1_3 || enabled.dynamic_state2.extendedDynamicState2,
+        .separate_depth_stencil_layouts = enabled.vk12.separateDepthStencilLayouts,
+    };
 
     VkDeviceCreateInfo create_info = {
         .sType                   = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO,
         .pQueueCreateInfos       = queue_infos,
         .queueCreateInfoCount    = selected_count,
         .pEnabledFeatures        = NULL,
-        .pNext                   = &features,
+        .pNext                   = &enabled.features,
         .enabledExtensionCount   = device->extensions->size,
         .ppEnabledExtensionNames = device->extensions->names
     };
@@ -898,6 +1202,10 @@ static PResult create_logical_device(Pigment* pigment, PDevice* device)
         goto ERROR;
     }
     volkLoadDevice(device->logical_device);
+    if(!load_compatibility_commands(pigment, device))
+    {
+        goto ERROR;
+    }
 
     device->queues = P_NEW_ARRAY_FOR_OBJECT(pigment, device->queues, resolved_count);
     if(device->queues == NULL)
@@ -955,6 +1263,11 @@ static PResult create_logical_device(Pigment* pigment, PDevice* device)
     return PIGMENT_SUCCESS;
 
 ERROR:
+    if(device->logical_device != VK_NULL_HANDLE)
+    {
+        vkDestroyDevice(device->logical_device, &pigment->vk_alloc);
+        device->logical_device = VK_NULL_HANDLE;
+    }
     P_FREE(pigment, queue_infos);
     P_FREE(pigment, requested_per_family);
     P_FREE(pigment, priority_pool);
@@ -980,11 +1293,9 @@ PDevice* create_device(Pigment* pigment)
                                          || name_in_list((const char* const*) pigment->instance->extensions->names, pigment->instance->extensions->size, VK_EXT_SURFACE_MAINTENANCE_1_EXTENSION_NAME))
                                         && name_in_list((const char* const*) pigment->instance->extensions->names, pigment->instance->extensions->size, VK_KHR_GET_SURFACE_CAPABILITIES_2_EXTENSION_NAME);
 
-    const char* default_opt_extensions[4]       = {0};
-    uint32_t default_opt_count                  = 0;
-    default_opt_extensions[default_opt_count++] = VK_EXT_HOST_IMAGE_COPY_EXTENSION_NAME;
-    default_opt_extensions[default_opt_count++] = VK_EXT_MEMORY_BUDGET_EXTENSION_NAME;
-    default_opt_extensions[default_opt_count++] = VK_EXT_MESH_SHADER_EXTENSION_NAME;
+    const char* default_opt_extensions[MAX_COMPAT_EXTENSIONS + 4] = {0};
+    uint32_t default_opt_count                                    = 0;
+    default_opt_extensions[default_opt_count++]                   = VK_EXT_MEMORY_BUDGET_EXTENSION_NAME;
 
     device = P_NEW_FOR_OBJECT(pigment, device);
     if(device == NULL)
@@ -1034,6 +1345,16 @@ PDevice* create_device(Pigment* pigment)
     {
         PLOG_ERROR(pigment, "Failed to enumerate device extensions (result: %d).", result);
         goto ERROR;
+    }
+
+    default_opt_count += compatibility_extensions(device->api_version, available_extensions, available_extension_count, default_opt_extensions + default_opt_count);
+    if(device->api_version >= VK_API_VERSION_1_3)
+    {
+        default_opt_extensions[default_opt_count++] = VK_EXT_HOST_IMAGE_COPY_EXTENSION_NAME;
+    }
+    if(device->api_version >= VK_API_VERSION_1_2)
+    {
+        default_opt_extensions[default_opt_count++] = VK_EXT_MESH_SHADER_EXTENSION_NAME;
     }
 
     if(instance_has_surface_maint1)

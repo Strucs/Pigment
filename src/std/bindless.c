@@ -160,8 +160,14 @@ static void recycle_bindless_version(Pigment* pigment, void* resource);
 /**
  * @brief Describe the same four bindings for queries and creation.
  */
-static void bindless_bindings(PDescriptorBinding bindings[4], uint32_t max_images, uint32_t max_samplers, uint32_t max_cubemaps, uint32_t max_render_targets)
+static void bindless_bindings(Pigment* pigment, PDescriptorBinding bindings[4], uint32_t max_images, uint32_t max_samplers, uint32_t max_cubemaps, uint32_t max_render_targets)
 {
+    PDescriptorBindingFlags image_flags = P_DESCRIPTOR_BINDING_PARTIALLY_BOUND_BIT | P_DESCRIPTOR_BINDING_UPDATE_AFTER_BIND_BIT;
+    if(pigment_supports(pigment, P_FEATURE_DESCRIPTOR_VARIABLE_COUNT))
+    {
+        image_flags |= P_DESCRIPTOR_BINDING_VARIABLE_COUNT_BIT;
+    }
+
     const PDescriptorBinding values[] = {
         {
          .binding = PIGMENT_BINDLESS_BINDING_SAMPLERS,
@@ -189,7 +195,7 @@ static void bindless_bindings(PDescriptorBinding bindings[4], uint32_t max_image
          .type    = P_DESCRIPTOR_TYPE_SAMPLED_IMAGE,
          .count   = max_images,
          .stages  = P_SHADER_STAGE_FRAGMENT_BIT,
-         .flags   = P_DESCRIPTOR_BINDING_PARTIALLY_BOUND_BIT | P_DESCRIPTOR_BINDING_UPDATE_AFTER_BIND_BIT | P_DESCRIPTOR_BINDING_VARIABLE_COUNT_BIT,
+         .flags   = image_flags,
          },
     };
 
@@ -224,7 +230,7 @@ PBool pigment_std_bindless_supported(Pigment* pigment, uint32_t max_images, uint
     }
 
     PDescriptorBinding bindings[4];
-    bindless_bindings(bindings, max_images, max_samplers, max_cubemaps, max_render_targets);
+    bindless_bindings(pigment, bindings, max_images, max_samplers, max_cubemaps, max_render_targets);
 
     PDescriptorSetLayoutDesc desc = {
         .bindings      = bindings,
@@ -317,7 +323,7 @@ PStdBindless* pigment_std_create_bindless(Pigment* pigment, const PStdBindlessDe
     }
 
     PDescriptorBinding bindings[4];
-    bindless_bindings(bindings, max_images, max_samplers, max_cubemaps, max_render_targets);
+    bindless_bindings(pigment, bindings, max_images, max_samplers, max_cubemaps, max_render_targets);
 
     PDescriptorSetLayoutDesc layout_desc = {
         .bindings      = bindings,
@@ -1151,7 +1157,7 @@ static PStdBindlessVersion* acquire_bindless_version(Pigment* pigment, PStdBindl
 
     PDescriptorSetAllocate alloc = {
         .layout         = bindless->layout,
-        .variable_count = bindless->images.limit,
+        .variable_count = pigment_supports(pigment, P_FEATURE_DESCRIPTOR_VARIABLE_COUNT) ? bindless->images.limit : 0,
         .name           = name,
     };
 

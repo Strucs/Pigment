@@ -23,6 +23,108 @@
 static VkAccessFlags2 memory_access_to_vk(PMemoryAccess access);
 static VkDependencyFlags dep_flags_to_vk(PDependencyFlags flags);
 
+VkPipelineStageFlags legacy_pipeline_stages(VkPipelineStageFlags2 stages)
+{
+    VkPipelineStageFlags legacy = (VkPipelineStageFlags) stages;
+    if(stages & (VK_PIPELINE_STAGE_2_VERTEX_ATTRIBUTE_INPUT_BIT | VK_PIPELINE_STAGE_2_INDEX_INPUT_BIT))
+    {
+        legacy |= VK_PIPELINE_STAGE_VERTEX_INPUT_BIT;
+    }
+
+    return legacy;
+}
+
+static VkAccessFlags legacy_access(VkAccessFlags2 access)
+{
+    VkAccessFlags legacy = (VkAccessFlags) access;
+    if(access & (VK_ACCESS_2_SHADER_SAMPLED_READ_BIT | VK_ACCESS_2_SHADER_STORAGE_READ_BIT))
+    {
+        legacy |= VK_ACCESS_SHADER_READ_BIT;
+    }
+
+    if(access & VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT)
+    {
+        legacy |= VK_ACCESS_SHADER_WRITE_BIT;
+    }
+
+    return legacy;
+}
+
+static void record_barrier(Pigment* pigment, PCommandBuffer* cmd, const VkDependencyInfo* dep)
+{
+    if(pigment->device->features[P_FEATURE_SYNCHRONIZATION2])
+    {
+        vkCmdPipelineBarrier2(cmd->buffer, dep);
+        return;
+    }
+
+    P_STACK_OR_HEAP(VkMemoryBarrier, memory, dep->memoryBarrierCount);
+    P_STACK_OR_HEAP(VkBufferMemoryBarrier, buffers, dep->bufferMemoryBarrierCount);
+    P_STACK_OR_HEAP(VkImageMemoryBarrier, images, dep->imageMemoryBarrierCount);
+    if((dep->memoryBarrierCount && memory == NULL)
+       || (dep->bufferMemoryBarrierCount && buffers == NULL)
+       || (dep->imageMemoryBarrierCount && images == NULL))
+    {
+        cmd->recording_failed = P_TRUE;
+        goto FREE;
+    }
+
+    VkPipelineStageFlags src_stages = 0;
+    VkPipelineStageFlags dst_stages = 0;
+    for(uint32_t i = 0; i < dep->memoryBarrierCount; i++)
+    {
+        const VkMemoryBarrier2* barrier = &dep->pMemoryBarriers[i];
+        src_stages |= legacy_pipeline_stages(barrier->srcStageMask);
+        dst_stages |= legacy_pipeline_stages(barrier->dstStageMask);
+        memory[i] = (VkMemoryBarrier) {
+            .sType         = VK_STRUCTURE_TYPE_MEMORY_BARRIER,
+            .srcAccessMask = legacy_access(barrier->srcAccessMask),
+            .dstAccessMask = legacy_access(barrier->dstAccessMask),
+        };
+    }
+
+    for(uint32_t i = 0; i < dep->bufferMemoryBarrierCount; i++)
+    {
+        const VkBufferMemoryBarrier2* barrier = &dep->pBufferMemoryBarriers[i];
+        src_stages |= legacy_pipeline_stages(barrier->srcStageMask);
+        dst_stages |= legacy_pipeline_stages(barrier->dstStageMask);
+        buffers[i] = (VkBufferMemoryBarrier) {
+            .sType               = VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER,
+            .srcAccessMask       = legacy_access(barrier->srcAccessMask),
+            .dstAccessMask       = legacy_access(barrier->dstAccessMask),
+            .srcQueueFamilyIndex = barrier->srcQueueFamilyIndex,
+            .dstQueueFamilyIndex = barrier->dstQueueFamilyIndex,
+            .buffer              = barrier->buffer,
+            .offset              = barrier->offset,
+            .size                = barrier->size,
+        };
+    }
+
+    for(uint32_t i = 0; i < dep->imageMemoryBarrierCount; i++)
+    {
+        const VkImageMemoryBarrier2* barrier = &dep->pImageMemoryBarriers[i];
+        src_stages |= legacy_pipeline_stages(barrier->srcStageMask);
+        dst_stages |= legacy_pipeline_stages(barrier->dstStageMask);
+        images[i] = (VkImageMemoryBarrier) {
+            .sType               = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,
+            .srcAccessMask       = legacy_access(barrier->srcAccessMask),
+            .dstAccessMask       = legacy_access(barrier->dstAccessMask),
+            .oldLayout           = barrier->oldLayout,
+            .newLayout           = barrier->newLayout,
+            .srcQueueFamilyIndex = barrier->srcQueueFamilyIndex,
+            .dstQueueFamilyIndex = barrier->dstQueueFamilyIndex,
+            .image               = barrier->image,
+            .subresourceRange    = barrier->subresourceRange,
+        };
+    }
+
+    vkCmdPipelineBarrier(cmd->buffer, src_stages ? src_stages : VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, dst_stages ? dst_stages : VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, dep->dependencyFlags, dep->memoryBarrierCount, memory, dep->bufferMemoryBarrierCount, buffers, dep->imageMemoryBarrierCount, images);
+FREE:
+    P_STACK_OR_HEAP_FREE(pigment, memory);
+    P_STACK_OR_HEAP_FREE(pigment, buffers);
+    P_STACK_OR_HEAP_FREE(pigment, images);
+}
+
 void pigment_cmd_image_barriers(Pigment* pigment, PCommandBuffer* cmd, const PImageBarrier* barriers, uint32_t count)
 {
     if(pigment == NULL || cmd == NULL || barriers == NULL || count == 0)
@@ -69,7 +171,7 @@ void pigment_cmd_image_barriers(Pigment* pigment, PCommandBuffer* cmd, const PIm
         .pImageMemoryBarriers    = vk_barriers,
     };
 
-    vkCmdPipelineBarrier2(cmd->buffer, &dep);
+    record_barrier(pigment, cmd, &dep);
 
     P_STACK_OR_HEAP_FREE(pigment, vk_barriers);
 }
@@ -116,7 +218,7 @@ void pigment_cmd_buffer_barriers(Pigment* pigment, PCommandBuffer* cmd, const PB
         .pBufferMemoryBarriers    = vk_barriers,
     };
 
-    vkCmdPipelineBarrier2(cmd->buffer, &dep);
+    record_barrier(pigment, cmd, &dep);
 
     P_STACK_OR_HEAP_FREE(pigment, vk_barriers);
 }
@@ -156,7 +258,7 @@ void pigment_cmd_memory_barriers(Pigment* pigment, PCommandBuffer* cmd, const PM
         .pMemoryBarriers    = vk_barriers,
     };
 
-    vkCmdPipelineBarrier2(cmd->buffer, &dep);
+    record_barrier(pigment, cmd, &dep);
 
     P_STACK_OR_HEAP_FREE(pigment, vk_barriers);
 }

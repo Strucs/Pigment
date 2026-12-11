@@ -40,7 +40,9 @@ def compile_slang_to_spv(
         raise SystemExit("slangc not found: install Slang and add it to PATH.")
 
     profile = shader.profile or (
-        "spirv_1_5" if shader.stage == "fragment" else "spirv_1_6"
+        "spirv_1_5+spvMeshShadingEXT"
+        if shader.stage in ("task", "mesh")
+        else "spirv_1_3"
     )
 
     command = [

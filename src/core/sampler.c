@@ -47,7 +47,7 @@ PSampler* pigment_create_sampler(Pigment* pigment, const PSamplerDesc* desc)
     VkPhysicalDeviceProperties properties = {0};
     vkGetPhysicalDeviceProperties(device->physical_device, &properties);
 
-    float anisotropy = desc->max_anisotropy;
+    float anisotropy = pigment->device->features[P_FEATURE_SAMPLER_ANISOTROPY] ? desc->max_anisotropy : 0.0f;
     if(anisotropy > properties.limits.maxSamplerAnisotropy)
     {
         anisotropy = properties.limits.maxSamplerAnisotropy;
@@ -61,7 +61,7 @@ PSampler* pigment_create_sampler(Pigment* pigment, const PSamplerDesc* desc)
         .addressModeU            = vk_address_mode,
         .addressModeV            = vk_address_mode,
         .addressModeW            = vk_address_mode,
-        .anisotropyEnable        = (anisotropy > 0.0f) ? VK_TRUE : VK_FALSE,
+        .anisotropyEnable        = (anisotropy >= 1.0f) ? VK_TRUE : VK_FALSE,
         .maxAnisotropy           = anisotropy,
         .borderColor             = VK_BORDER_COLOR_INT_OPAQUE_BLACK,
         .unnormalizedCoordinates = VK_FALSE,

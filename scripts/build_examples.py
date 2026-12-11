@@ -18,9 +18,6 @@ def _shader_stages(
             stage=stage,
             name=f"{basename}_{suffixes.get(stage, stage)}",
             include_dirs=include_dirs,
-            profile=(
-                "spirv_1_6+spvMeshShadingEXT" if stage in ("task", "mesh") else None
-            ),
         )
         for stage in stages
     ]

@@ -30,7 +30,7 @@ static void destroy_descriptor_set_immediate(Pigment* pigment, void* resource);
 static VkDescriptorType to_vk_descriptor_type(PDescriptorType type);
 static VkDescriptorBindingFlags to_vk_binding_flags(PDescriptorBindingFlags flags);
 static void pool_remove_set(PDescriptorPool* pool, PDescriptorSet* set);
-static VkImageLayout resolve_image_layout(PDescriptorType type, PImageDescriptorLayout override);
+static VkImageLayout resolve_image_layout(Pigment* pigment, PDescriptorType type, PImageDescriptorLayout override);
 
 /**
  * @brief Prepare Vulkan bindings and layout creation parameters.
@@ -41,6 +41,18 @@ static PBool prepare_layout_info(Pigment* pigment, const PDescriptorSetLayoutDes
     for(uint32_t i = 0; i < desc->binding_count; i++)
     {
         const PDescriptorBinding* b = &desc->bindings[i];
+        if((b->flags & P_DESCRIPTOR_BINDING_VARIABLE_COUNT_BIT) && !pigment->device->features[P_FEATURE_DESCRIPTOR_VARIABLE_COUNT])
+        {
+            PLOG_DEBUG(pigment, "Descriptor binding %u requests unsupported variable descriptor counts.", b->binding);
+            return P_FALSE;
+        }
+
+        if((b->flags & P_DESCRIPTOR_BINDING_UPDATE_UNUSED_WHILE_PENDING_BIT) && !pigment->device->features[P_FEATURE_DESCRIPTOR_UPDATE_UNUSED_WHILE_PENDING])
+        {
+            PLOG_DEBUG(pigment, "Descriptor binding %u requests unsupported updates to unused descriptors while pending.", b->binding);
+            return P_FALSE;
+        }
+
         VkShaderStageFlags stages;
         if(!shader_stages_to_vk(pigment, b->stages, &stages))
         {
@@ -426,6 +438,11 @@ PResult pigment_create_descriptor_sets(Pigment* pigment, PDescriptorPool* pool, 
         variable_counts[i] = allocs[i].variable_count;
         if(allocs[i].variable_count > 0)
         {
+            if(!pigment->device->features[P_FEATURE_DESCRIPTOR_VARIABLE_COUNT])
+            {
+                PLOG_ERROR(pigment, "Variable descriptor counts are unsupported by the device.");
+                goto FREE;
+            }
             has_variable = P_TRUE;
         }
 
@@ -590,7 +607,7 @@ PResult pigment_update_descriptors(Pigment* pigment, const PDescriptorWrite* wri
                         }
 
                         image_infos[i][j].imageView   = vk_view;
-                        image_infos[i][j].imageLayout = resolve_image_layout(write->type, info->layout);
+                        image_infos[i][j].imageLayout = resolve_image_layout(pigment, write->type, info->layout);
                     }
 
                     vk_writes[i].pImageInfo = image_infos[i];
@@ -755,7 +772,7 @@ static void pool_remove_set(PDescriptorPool* pool, PDescriptorSet* set)
     }
 }
 
-static VkImageLayout resolve_image_layout(PDescriptorType type, PImageDescriptorLayout override)
+static VkImageLayout resolve_image_layout(Pigment* pigment, PDescriptorType type, PImageDescriptorLayout override)
 {
     switch(override)
     {
@@ -764,7 +781,8 @@ static VkImageLayout resolve_image_layout(PDescriptorType type, PImageDescriptor
         case P_IMAGE_DESCRIPTOR_LAYOUT_GENERAL:
             return VK_IMAGE_LAYOUT_GENERAL;
         case P_IMAGE_DESCRIPTOR_LAYOUT_DEPTH_READ_ONLY:
-            return VK_IMAGE_LAYOUT_DEPTH_READ_ONLY_OPTIMAL;
+            return pigment->device->capabilities.separate_depth_stencil_layouts ? VK_IMAGE_LAYOUT_DEPTH_READ_ONLY_OPTIMAL
+                                                                   : VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL;
         case P_IMAGE_DESCRIPTOR_LAYOUT_DEPTH_STENCIL_READ_ONLY:
             return VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL;
         case P_IMAGE_DESCRIPTOR_LAYOUT_AUTO:

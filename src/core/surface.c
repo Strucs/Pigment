@@ -893,8 +893,8 @@ static PSwapchain* create_swapchain(Pigment* pigment, const PSwapchainDesc* desc
 
     const VkSurfaceTransformFlagsKHR quarter_turns = VK_SURFACE_TRANSFORM_ROTATE_90_BIT_KHR | VK_SURFACE_TRANSFORM_ROTATE_270_BIT_KHR
                                                      | VK_SURFACE_TRANSFORM_HORIZONTAL_MIRROR_ROTATE_90_BIT_KHR | VK_SURFACE_TRANSFORM_HORIZONTAL_MIRROR_ROTATE_270_BIT_KHR;
-    PBool swap_axes               = (pre_transform & quarter_turns) != 0;
-    VkExtent2D framebuffer_extent = {desc->width, desc->height};
+    PBool swap_axes                                = (pre_transform & quarter_turns) != 0;
+    VkExtent2D framebuffer_extent                  = {desc->width, desc->height};
     VkExtent2D extent;
     PBool extent_supported = choose_swapchain_extent(capabilities, framebuffer_extent, swap_axes, &extent);
     if(!extent_supported && swap_axes && (capabilities->supportedTransforms & VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR) != 0)
@@ -1118,7 +1118,7 @@ static PResult create_swapchain_depth(Pigment* pigment, PSwapchain* swapchain, c
         .width              = swapchain->extent.width,
         .height             = swapchain->extent.height,
         .format             = pick_depth_format(pigment),
-        .usage              = P_IMAGE_USAGE_RENDER_DEPTH,
+        .usage              = P_IMAGE_USAGE_RENDER_DEPTH | P_IMAGE_USAGE_TRANSIENT_ATTACHMENT,
         .samples            = (PSampleCount) swapchain->samples,
         .mip_levels         = 1,
         .shared_queues      = settings->shared_queues,

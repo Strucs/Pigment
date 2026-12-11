@@ -24,13 +24,14 @@ extern "C" {
 #include "defines.h"
 
 typedef enum PImageUsage {
-    P_IMAGE_USAGE_SAMPLED       = 1U << 0,
-    P_IMAGE_USAGE_RENDER_COLOR  = 1U << 1,
-    P_IMAGE_USAGE_RENDER_DEPTH  = 1U << 2,
-    P_IMAGE_USAGE_STORAGE       = 1U << 3,
-    P_IMAGE_USAGE_TRANSFER_SRC  = 1U << 4,
-    P_IMAGE_USAGE_TRANSFER_DST  = 1U << 5,
-    P_IMAGE_USAGE_HOST_TRANSFER = 1U << 6,    // pigment_image_write / _read, needs P_FEATURE_HOST_IMAGE_COPY
+    P_IMAGE_USAGE_SAMPLED              = 1U << 0,
+    P_IMAGE_USAGE_RENDER_COLOR         = 1U << 1,
+    P_IMAGE_USAGE_RENDER_DEPTH         = 1U << 2,
+    P_IMAGE_USAGE_STORAGE              = 1U << 3,
+    P_IMAGE_USAGE_TRANSFER_SRC         = 1U << 4,
+    P_IMAGE_USAGE_TRANSFER_DST         = 1U << 5,
+    P_IMAGE_USAGE_HOST_TRANSFER        = 1U << 6,    // pigment_image_write / _read, needs P_FEATURE_HOST_IMAGE_COPY
+    P_IMAGE_USAGE_TRANSIENT_ATTACHMENT = 1U << 7,    // Combine with render color or render depth only.
 } PImageUsage;
 
 typedef enum PImageType {
@@ -226,7 +227,7 @@ PIGMENT_API void pigment_image_resize(Pigment* pigment, PImage* image, uint32_t 
 
 /**
  * @brief Get or create a cached view of an image from a description.
- * 
+ *
  * @param pigment Pigment instance.
  * @param image Image to view.
  * @param desc View description, zeroed fields inherit from the image.
