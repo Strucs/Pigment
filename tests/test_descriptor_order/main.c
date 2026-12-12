@@ -53,8 +53,9 @@ static void test_recorded_sets(Pigment* pigment, PDescriptorSetLayout* set_layou
                        .code_size   = (uint32_t) sizeof(empty_comp_spv),
                        },
         };
-        PPipeline* pipeline;
+        PPipeline* pipeline = NULL;
         assert(pigment_create_compute_pipelines(pigment, NULL, &pipeline_desc, 1, &pipeline) == PIGMENT_SUCCESS);
+        assert(pipeline != NULL);
         pigment_begin_recording(pigment, cmd, P_CMD_BUFFER_USAGE_DEFAULT, NULL);
         pigment_bind_pipeline(pigment, cmd, pipeline);
         pigment_cmd_bind_descriptor_sets(pigment, cmd, pipeline, 0, &set, 1, NULL, 0);

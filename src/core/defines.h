@@ -114,6 +114,7 @@ typedef enum PFeature {
     P_FEATURE_DYNAMIC_RENDERING,
     P_FEATURE_SYNCHRONIZATION2,
     P_FEATURE_MAINTENANCE4,
+    P_FEATURE_EXTENDED_DYNAMIC_STATE,
 
     P_FEATURE_COUNT    // size of the device feature array
 } PFeature;

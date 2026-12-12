@@ -167,6 +167,8 @@ int main(void)
 
     PBlendAttachmentDesc additive_blend = pigment_blend_attachment(P_BLEND_MODE_ADDITIVE);
     desc_additive.blend_attachments     = &additive_blend;
+    PBool dynamic_depth                 = pigment_supports(pigment, P_FEATURE_EXTENDED_DYNAMIC_STATE);
+    desc_additive.disable_depth_write   = !dynamic_depth;
 
     PPipelineDesc descs[sizeof(pipelines) / sizeof(pipelines[0])] = {desc_opaque, desc_additive};
     if(pigment_create_pipeline_cache(pigment, NULL, 0, &pipeline_cache) != PIGMENT_SUCCESS)
@@ -341,7 +343,10 @@ int main(void)
         pigment_std_draw(pigment, cmd, draw_batch1, pipelines[0]);
 
         pigment_bind_pipeline(pigment, cmd, pipelines[1]);
-        pigment_cmd_set_depth(pigment, cmd, P_TRUE, P_FALSE, P_COMPARE_OP_GREATER);
+        if(dynamic_depth)
+        {
+            pigment_cmd_set_depth(pigment, cmd, P_TRUE, P_FALSE, P_COMPARE_OP_GREATER);
+        }
         pigment_std_draw(pigment, cmd, draw_batch2, pipelines[1]);
 
         pigment_cmd_end_swapchain_pass(cmd, frame);
@@ -360,7 +365,13 @@ int main(void)
             .signal_present = P_TRUE,
         };
 
-        pigment_queue_submit(pigment, &submit, 1, NULL);
+        if(pigment_queue_submit(pigment, &submit, 1, NULL) != PIGMENT_SUCCESS)
+        {
+            fprintf(stderr, "Failed to submit frame!\n");
+            pigment_cancel_frame(pigment, frame);
+            goto FREE;
+        }
+
         pigment_present_frame(pigment, frame);
         frame_slot = (frame_slot + 1) % pigment_max_frames_in_flight(pigment);
     }

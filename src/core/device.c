@@ -1179,6 +1179,7 @@ static PResult create_logical_device(Pigment* pigment, PDevice* device)
         .extended_dynamic_state2        = device->api_version >= VK_API_VERSION_1_3 || enabled.dynamic_state2.extendedDynamicState2,
         .separate_depth_stencil_layouts = enabled.vk12.separateDepthStencilLayouts,
     };
+    device->features[P_FEATURE_EXTENDED_DYNAMIC_STATE] = device->capabilities.extended_dynamic_state;
 
     VkDeviceCreateInfo create_info = {
         .sType                   = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO,

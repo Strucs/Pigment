@@ -238,6 +238,7 @@ typedef struct PPipelineDesc {
     uint32_t vertex_attribute_count;
 
     const char* name;
+    PBool disable_depth_write;    // Depth writes are enabled by default.
 } PPipelineDesc;
 
 typedef struct PComputePipelineDesc {

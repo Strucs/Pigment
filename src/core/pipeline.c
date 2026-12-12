@@ -360,11 +360,12 @@ static PResult pipeline_build_from_desc(Pigment* pigment, const PPipelineDesc* d
         build->input_assembly = configure_input_assembly_state_create_info(desc->topology, desc->primitive_restart);
     }
 
-    build->viewport      = configure_viewport_state_create_info(pigment->device->capabilities.extended_dynamic_state);
-    build->rasterizer    = configure_rasterizer_state_create_info(desc->polygon_mode, desc->depth_clamp);
-    build->multisample   = configure_multisampling_state_create_info(desc->sample_count != 0 ? desc->sample_count : P_SAMPLE_COUNT_1, desc->sample_shading_enable, desc->min_sample_shading, desc->alpha_to_coverage);
-    build->depth_stencil = configure_depth_stencil_state_create_info();
-    build->color_blend   = configure_color_blend_state_create_info(build->blend_attachments, build->blend_attachment_count, desc->blend_constants);
+    build->viewport                       = configure_viewport_state_create_info(pigment->device->capabilities.extended_dynamic_state);
+    build->rasterizer                     = configure_rasterizer_state_create_info(desc->polygon_mode, desc->depth_clamp);
+    build->multisample                    = configure_multisampling_state_create_info(desc->sample_count != 0 ? desc->sample_count : P_SAMPLE_COUNT_1, desc->sample_shading_enable, desc->min_sample_shading, desc->alpha_to_coverage);
+    build->depth_stencil                  = configure_depth_stencil_state_create_info();
+    build->depth_stencil.depthWriteEnable = desc->disable_depth_write ? VK_FALSE : VK_TRUE;
+    build->color_blend                    = configure_color_blend_state_create_info(build->blend_attachments, build->blend_attachment_count, desc->blend_constants);
 
     VkDynamicState dynamic_states[18] = {
         pigment->device->capabilities.extended_dynamic_state ? VK_DYNAMIC_STATE_VIEWPORT_WITH_COUNT : VK_DYNAMIC_STATE_VIEWPORT,
@@ -604,11 +605,12 @@ PResult pigment_create_graphic_pipelines(Pigment* pigment, PPipelineCache* cache
 
     for(uint32_t i = 0; i < count; i++)
     {
-        temp_pipelines[i]->pipeline    = vk_pipelines[i];
-        temp_pipelines[i]->layout      = builds[i]->layout;
-        temp_pipelines[i]->type        = builds[i]->type;
-        temp_pipelines[i]->stage_flags = builds[i]->stage_flags;
-        out[i]                         = temp_pipelines[i];
+        temp_pipelines[i]->pipeline            = vk_pipelines[i];
+        temp_pipelines[i]->layout              = builds[i]->layout;
+        temp_pipelines[i]->type                = builds[i]->type;
+        temp_pipelines[i]->stage_flags         = builds[i]->stage_flags;
+        temp_pipelines[i]->disable_depth_write = descs[i].disable_depth_write;
+        out[i]                                 = temp_pipelines[i];
 
         set_object_name(pigment, VK_OBJECT_TYPE_PIPELINE, (uint64_t) vk_pipelines[i], builds[i]->name);
     }
@@ -833,7 +835,7 @@ void pigment_bind_pipeline(Pigment* pigment, PCommandBuffer* cmd, PPipeline* pip
         vkCmdSetCullMode(cmd->buffer, VK_CULL_MODE_BACK_BIT);
         vkCmdSetFrontFace(cmd->buffer, VK_FRONT_FACE_COUNTER_CLOCKWISE);
         vkCmdSetDepthTestEnable(cmd->buffer, VK_TRUE);
-        vkCmdSetDepthWriteEnable(cmd->buffer, VK_TRUE);
+        vkCmdSetDepthWriteEnable(cmd->buffer, pipeline->disable_depth_write ? VK_FALSE : VK_TRUE);
         vkCmdSetDepthCompareOp(cmd->buffer, VK_COMPARE_OP_GREATER);
         vkCmdSetStencilTestEnable(cmd->buffer, VK_FALSE);
         vkCmdSetStencilOp(cmd->buffer, VK_STENCIL_FACE_FRONT_AND_BACK, VK_STENCIL_OP_KEEP, VK_STENCIL_OP_KEEP, VK_STENCIL_OP_KEEP, VK_COMPARE_OP_ALWAYS);

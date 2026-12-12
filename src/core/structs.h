@@ -275,6 +275,7 @@ struct PPipeline {
     PLayout* layout;
     PPipelineType type;
     PShaderStageFlags stage_flags;
+    PBool disable_depth_write;
     PResourceTracker tracker;
 };
 
