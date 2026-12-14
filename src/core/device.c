@@ -21,8 +21,7 @@
 
 #include "internal.h"
 
-static const VkQueueFlags QUEUE_USEFUL_FLAGS      = VK_QUEUE_GRAPHICS_BIT | VK_QUEUE_COMPUTE_BIT | VK_QUEUE_TRANSFER_BIT;
-static const VkQueueFlags QUEUE_SPECIALIZED_FLAGS = VK_QUEUE_VIDEO_DECODE_BIT_KHR | VK_QUEUE_VIDEO_ENCODE_BIT_KHR | VK_QUEUE_OPTICAL_FLOW_BIT_NV;
+static const VkQueueFlags QUEUE_USEFUL_FLAGS = VK_QUEUE_GRAPHICS_BIT | VK_QUEUE_COMPUTE_BIT | VK_QUEUE_TRANSFER_BIT;
 
 static const PQueueRequest DEFAULT_QUEUE_REQUESTS[] = {
     {.required = P_QUEUE_GRAPHICS_BIT, .count = 1, .priority = 1.0f},
@@ -910,10 +909,6 @@ static uint32_t resolve_queue_requests(const VkQueueFamilyProperties* queue_fami
             uint32_t best_score  = UINT32_MAX;
             for(uint32_t family_idx = 0; family_idx < queue_families_count; family_idx++)
             {
-                if(queue_families[family_idx].queueFlags & QUEUE_SPECIALIZED_FLAGS)
-                {
-                    continue;
-                }
                 VkQueueFlags vk_flags      = queue_families[family_idx].queueFlags & QUEUE_USEFUL_FLAGS;
                 PQueueFlags family_pigment = vk_to_pigment_queue_flags(vk_flags);
                 if((family_pigment & request->required) != request->required)
@@ -1001,7 +996,14 @@ static PResult create_logical_device(Pigment* pigment, PDevice* device)
         requested_per_family[i] = 0;
     }
 
-    uint32_t resolved_count   = resolve_queue_requests(queue_families, queue_families_count, user_requests, request_count, resolved, requested_per_family, device->queue_ranges);
+    uint32_t resolved_count = resolve_queue_requests(queue_families, queue_families_count, user_requests, request_count, resolved, requested_per_family, device->queue_ranges);
+    if(resolved_count == 0)
+    {
+        PLOG_ERROR(pigment, "No requested queues could be resolved.");
+        result = PIGMENT_ERROR_VULKAN;
+        goto ERROR;
+    }
+
     device->queue_range_count = request_count;
 
     uint32_t selected_count  = 0;

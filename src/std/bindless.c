@@ -242,12 +242,18 @@ PBool pigment_std_bindless_supported(Pigment* pigment, uint32_t max_images, uint
 
 PStdBindless* pigment_std_create_bindless(Pigment* pigment, const PStdBindlessDesc* desc)
 {
+    if(pigment == NULL)
+    {
+        return NULL;
+    }
+
     const PStdBindlessDesc defaults = {
         .max_images         = PIGMENT_DEFAULT_MAX_IMAGES,
         .max_samplers       = PIGMENT_DEFAULT_MAX_SAMPLERS,
         .max_cubemaps       = PIGMENT_DEFAULT_MAX_CUBEMAPS,
         .max_render_targets = PIGMENT_DEFAULT_MAX_RENDER_TARGETS,
     };
+
     if(desc == NULL)
     {
         desc = &defaults;
@@ -257,19 +263,35 @@ PStdBindless* pigment_std_create_bindless(Pigment* pigment, const PStdBindlessDe
     uint32_t max_samplers       = desc->max_samplers;
     uint32_t max_cubemaps       = desc->max_cubemaps;
     uint32_t max_render_targets = desc->max_render_targets;
-    if(pigment == NULL || max_images == 0 || max_samplers < sizeof(default_sampler_descs) / sizeof(default_sampler_descs[0]))
+
+    if(max_images == 0)
     {
+        PLOG_ERROR(pigment, "Bindless: max_images is zero.");
+        return NULL;
+    }
+
+    if(max_samplers < sizeof(default_sampler_descs) / sizeof(default_sampler_descs[0]))
+    {
+        PLOG_ERROR(pigment, "Bindless: insufficient sampler capacity (%u).", max_samplers);
         return NULL;
     }
 
     if(!shared_queues_valid(pigment, desc->shared_queues, desc->shared_queue_count))
     {
+        PLOG_ERROR(pigment, "Bindless: invalid shared queues (count: %u).", desc->shared_queue_count);
+
+        for(uint32_t i = 0; desc->shared_queues != NULL && i < desc->shared_queue_count; i++)
+        {
+            PLOG_DEBUG(pigment, "Bindless: shared_queues[%u] = %p.", i, (void*) desc->shared_queues[i]);
+        }
+
         return NULL;
     }
 
     PDeviceQueue* graphics = pigment_get_queue(pigment, P_QUEUE_GRAPHICS_BIT);
     if(graphics == NULL)
     {
+        PLOG_ERROR(pigment, "Bindless: no graphics queue available.");
         return NULL;
     }
 
@@ -292,6 +314,31 @@ PStdBindless* pigment_std_create_bindless(Pigment* pigment, const PStdBindlessDe
     uint64_t sampled_total = (uint64_t) max_images + cubemaps + targets;
 
     PDeviceLimits limits = pigment_device_limits(pigment);
+
+    PLOG_DEBUG(
+        pigment,
+        "Bindless requested: images=%u, samplers=%u, cubemaps=%u, render_targets=%u.",
+        max_images,
+        max_samplers,
+        cubemaps,
+        targets
+    );
+
+    PLOG_DEBUG(
+        pigment,
+        "Bindless device limits: sampled_images=%u, samplers=%u, per_stage_resources=%u, update_after_bind_descriptors=%u.",
+        limits.max_sampled_images,
+        limits.max_samplers,
+        limits.max_per_stage_resources,
+        limits.max_update_after_bind_descriptors
+    );
+
+    PLOG_DEBUG(
+        pigment,
+        "Bindless features: variable_descriptor_count=%u.",
+        (unsigned int) pigment_supports(pigment, P_FEATURE_DESCRIPTOR_VARIABLE_COUNT)
+    );
+
     if(sampled_total > limits.max_sampled_images)
     {
         PLOG_ERROR(pigment, "Bindless needs %llu sampled images (%u images + %u cubemaps + %u render targets) but the device caps at %u.", (unsigned long long) sampled_total, max_images, cubemaps, targets, limits.max_sampled_images);
@@ -307,6 +354,7 @@ PStdBindless* pigment_std_create_bindless(Pigment* pigment, const PStdBindlessDe
     PStdBindless* bindless = P_NEW_FOR_OBJECT(pigment, bindless);
     if(bindless == NULL)
     {
+        PLOG_ERROR(pigment, "Bindless: failed to allocate PStdBindless.");
         return NULL;
     }
 
@@ -315,6 +363,7 @@ PStdBindless* pigment_std_create_bindless(Pigment* pigment, const PStdBindlessDe
         bindless->shared_queues = P_NEW_ARRAY_FOR_OBJECT(pigment, bindless->shared_queues, desc->shared_queue_count);
         if(bindless->shared_queues == NULL)
         {
+            PLOG_ERROR(pigment, "Bindless: failed to allocate shared queues.");
             goto ERROR;
         }
 
@@ -331,9 +380,12 @@ PStdBindless* pigment_std_create_bindless(Pigment* pigment, const PStdBindlessDe
         .name          = "pigment_bindless_layout"
     };
 
+    PLOG_DEBUG(pigment, "Bindless: creating descriptor set layout.");
+
     bindless->layout = pigment_create_descriptor_set_layout(pigment, &layout_desc);
     if(bindless->layout == NULL)
     {
+        PLOG_ERROR(pigment, "Bindless: descriptor set layout creation failed.");
         goto ERROR;
     }
 
@@ -342,9 +394,13 @@ PStdBindless* pigment_std_create_bindless(Pigment* pigment, const PStdBindlessDe
         .flags        = P_COMMAND_POOL_FLAG_TRANSIENT,
         .name         = "pigment_std_bindless_upload_pool",
     };
+
+    PLOG_DEBUG(pigment, "Bindless: creating upload command pool (family: %u).", (unsigned int) upload_pool_desc.queue_family);
+
     bindless->upload_pool = pigment_create_command_pool(pigment, &upload_pool_desc);
     if(bindless->upload_pool == NULL)
     {
+        PLOG_ERROR(pigment, "Bindless: upload command pool creation failed.");
         goto ERROR;
     }
 
@@ -353,19 +409,40 @@ PStdBindless* pigment_std_create_bindless(Pigment* pigment, const PStdBindlessDe
     bindless->render_targets.limit = targets;
     bindless->dirty                = P_TRUE;
 
-    if(sampler_list_init(pigment, &bindless->samplers, max_samplers) != PIGMENT_SUCCESS)
+    PLOG_DEBUG(pigment, "Bindless: initializing default samplers.");
+
+    PResult result = sampler_list_init(pigment, &bindless->samplers, max_samplers);
+    if(result != PIGMENT_SUCCESS)
     {
+        PLOG_ERROR(
+            pigment,
+            "Bindless: sampler_list_init failed (result: %d).",
+            (int) result
+        );
+
         goto ERROR;
     }
 
-    if(add_default_image(pigment, bindless) != PIGMENT_SUCCESS)
+    PLOG_DEBUG(pigment, "Bindless: creating default white image.");
+
+    result = add_default_image(pigment, bindless);
+    if(result != PIGMENT_SUCCESS)
     {
+        PLOG_ERROR(
+            pigment,
+            "Bindless: add_default_image failed (result: %d).",
+            (int) result
+        );
+
         goto ERROR;
     }
+
+    PLOG_DEBUG(pigment, "Bindless: initialization successful.");
 
     return bindless;
 
 ERROR:
+    PLOG_ERROR(pigment, "Bindless: initialization failed, cleaning up.");
     pigment_std_destroy_bindless(pigment, bindless);
     return NULL;
 }
