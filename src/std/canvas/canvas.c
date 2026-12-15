@@ -159,6 +159,18 @@ PStdCanvas* pigment_std_create_canvas(Pigment* pigment, const PStdCanvasConfig* 
     };
 
     PFormat color_format = config->color_format;
+
+    const PDepthState depth = {
+        .test       = P_FALSE,
+        .write      = P_FALSE,
+        .compare_op = P_COMPARE_OP_ALWAYS
+    };
+
+    const PRasterizationState rasterization = {
+        .cull_mode  = P_CULL_MODE_NONE,
+        .front_face = P_FRONT_FACE_COUNTER_CLOCKWISE
+    };
+
     for(uint32_t i = 0; i < blend_mode_count; i++)
     {
         PBlendMode mode            = blend_modes[i];
@@ -176,6 +188,8 @@ PStdCanvas* pigment_std_create_canvas(Pigment* pigment, const PStdCanvasConfig* 
             .topology           = P_TOPOLOGY_TRIANGLE_LIST,
             .sample_count       = samples,
             .name               = "std_canvas_pipeline",
+            .depth_state        = &depth,
+            .rasterization      = &rasterization,
         };
 
         PPipeline* pipeline = NULL;
@@ -293,8 +307,6 @@ void pigment_std_draw_canvas(Pigment* pigment, PCommandBuffer* cmd, const PStdCa
     PDescriptorSet* set = pigment_std_bindless_version_set(pigment, batch->bindless, cmd);
     pigment_bind_pipeline(pigment, cmd, batch->pipeline);
     pigment_cmd_bind_descriptor_sets(pigment, cmd, batch->pipeline, PIGMENT_BINDLESS_SET, &set, 1, NULL, 0);
-    pigment_cmd_set_cull(pigment, cmd, P_CULL_MODE_NONE, P_FRONT_FACE_COUNTER_CLOCKWISE);
-    pigment_cmd_set_depth(pigment, cmd, P_FALSE, P_FALSE, P_COMPARE_OP_ALWAYS);
     PStdCanvasPushConstants push = {
         .instance_buffer_address = pigment_std_buffer_version_address(pigment, batch->instances, cmd),
     };

@@ -415,6 +415,7 @@ void pigment_cmd_execute_commands(Pigment* pigment, PCommandBuffer* primary, PCo
 
     vkCmdExecuteCommands(primary->buffer, count, vk_secondaries);
     primary->graphics_pipeline_type = P_PIPELINE_TYPE_NONE;
+    primary->graphics_pipeline      = NULL;
     primary->graphics_shader_stages = 0;
     P_STACK_OR_HEAP_FREE(pigment, vk_secondaries);
 }
@@ -1042,6 +1043,7 @@ static void cmd_release_uses(Pigment* pigment, PCommandBuffer* cmd)
     cmd->recording_failed       = P_FALSE;
     cmd->render_pass_state      = P_RENDER_PASS_NONE;
     cmd->graphics_pipeline_type = P_PIPELINE_TYPE_NONE;
+    cmd->graphics_pipeline      = NULL;
     cmd->graphics_shader_stages = 0;
 }
 

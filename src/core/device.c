@@ -640,6 +640,7 @@ static PResult pick_physical_device(Pigment* pigment, PDevice* device, const Ext
     device->line_width_range[0]     = device_properties.limits.lineWidthRange[0];
     device->line_width_range[1]     = device_properties.limits.lineWidthRange[1];
     device->max_draw_indirect_count = device_properties.limits.maxDrawIndirectCount;
+    device->max_viewports           = device_properties.limits.maxViewports;
 
     device->api_version = device_api_version(pigment, device->physical_device);
     PLOG_INFO(pigment, "GPU picked: %s (Vulkan %u.%u).", device_properties.deviceName, VK_API_VERSION_MAJOR(device->api_version), VK_API_VERSION_MINOR(device->api_version));
@@ -829,6 +830,7 @@ PDeviceLimits pigment_device_limits(Pigment* pigment)
     vkGetPhysicalDeviceProperties2(pigment->device->physical_device, &props);
 
     const VkPhysicalDeviceLimits* core = &props.properties.limits;
+    limits.max_viewports               = core->maxViewports;
 
     uint32_t set_images        = indexing.maxDescriptorSetUpdateAfterBindSampledImages;
     uint32_t stage_images      = indexing.maxPerStageDescriptorUpdateAfterBindSampledImages;
@@ -1041,6 +1043,7 @@ static PResult create_logical_device(Pigment* pigment, PDevice* device)
     device->features[P_FEATURE_DEPTH_CLAMP]             = (PBool) available.features.features.depthClamp;
     device->features[P_FEATURE_DEPTH_BIAS_CLAMP]        = (PBool) available.features.features.depthBiasClamp;
     device->features[P_FEATURE_DEPTH_BOUNDS_TEST]       = (PBool) available.features.features.depthBounds;
+    device->features[P_FEATURE_MULTI_VIEWPORT]          = (PBool) available.features.features.multiViewport;
 
     device->features[P_FEATURE_MULTIVIEW]             = (PBool) available.vk11.multiview;
     device->features[P_FEATURE_MESH_SHADER]           = (PBool) available.mesh.meshShader;
@@ -1139,6 +1142,7 @@ static PResult create_logical_device(Pigment* pigment, PDevice* device)
         .depthClamp                 = device->features[P_FEATURE_DEPTH_CLAMP] ? VK_TRUE : VK_FALSE,
         .depthBiasClamp             = device->features[P_FEATURE_DEPTH_BIAS_CLAMP] ? VK_TRUE : VK_FALSE,
         .depthBounds                = device->features[P_FEATURE_DEPTH_BOUNDS_TEST] ? VK_TRUE : VK_FALSE,
+        .multiViewport              = device->features[P_FEATURE_MULTI_VIEWPORT] ? VK_TRUE : VK_FALSE,
         .sampleRateShading          = device->features[P_FEATURE_SAMPLE_RATE_SHADING] ? VK_TRUE : VK_FALSE,
         .independentBlend           = device->features[P_FEATURE_INDEPENDENT_BLEND] ? VK_TRUE : VK_FALSE,
         .multiDrawIndirect          = device->features[P_FEATURE_MULTI_DRAW_INDIRECT] ? VK_TRUE : VK_FALSE,
@@ -1173,7 +1177,6 @@ static PResult create_logical_device(Pigment* pigment, PDevice* device)
     device->features[P_FEATURE_SAMPLER_ANISOTROPY]                     = enabled.features.features.samplerAnisotropy;
     device->features[P_FEATURE_DESCRIPTOR_VARIABLE_COUNT]              = enabled.vk12.descriptorBindingVariableDescriptorCount;
     device->features[P_FEATURE_DESCRIPTOR_UPDATE_UNUSED_WHILE_PENDING] = enabled.vk12.descriptorBindingUpdateUnusedWhilePending;
-    device->features[P_FEATURE_DYNAMIC_RENDERING]                      = enabled.vk13.dynamicRendering;
     device->features[P_FEATURE_SYNCHRONIZATION2]                       = enabled.vk13.synchronization2;
     device->features[P_FEATURE_MAINTENANCE4]                           = enabled.vk13.maintenance4;
     device->capabilities                                               = (PDeviceCapabilities) {
@@ -1181,7 +1184,10 @@ static PResult create_logical_device(Pigment* pigment, PDevice* device)
         .extended_dynamic_state2        = device->api_version >= VK_API_VERSION_1_3 || enabled.dynamic_state2.extendedDynamicState2,
         .separate_depth_stencil_layouts = enabled.vk12.separateDepthStencilLayouts,
     };
-    device->features[P_FEATURE_EXTENDED_DYNAMIC_STATE] = device->capabilities.extended_dynamic_state;
+    device->features[P_FEATURE_EXTENDED_DYNAMIC_STATE]   = device->capabilities.extended_dynamic_state;
+    device->features[P_FEATURE_EXTENDED_DYNAMIC_STATE_2] = device->capabilities.extended_dynamic_state2;
+    // Use classic passes when discard must be static, so those pipelines can be bound in passes with attachments.
+    device->features[P_FEATURE_DYNAMIC_RENDERING]        = enabled.vk13.dynamicRendering && device->capabilities.extended_dynamic_state2;
 
     VkDeviceCreateInfo create_info = {
         .sType                   = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO,

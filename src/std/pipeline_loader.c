@@ -199,6 +199,17 @@ PLayout* default_skybox_pipeline_layout(Pigment* pigment, PStdBindless* bindless
 
 PPipelineDesc default_skybox_pipeline_desc(Pigment* pigment, PStdBindless* bindless, const PFormat* color_formats, uint32_t color_format_count, PFormat depth_format, PSampleCount samples)
 {
+    static const PDepthState depth = {
+        .test       = P_TRUE,
+        .write      = P_FALSE,
+        .compare_op = P_COMPARE_OP_GREATER_OR_EQUAL
+    };
+
+    static const PRasterizationState rasterization = {
+        .cull_mode  = P_CULL_MODE_FRONT,
+        .front_face = P_FRONT_FACE_COUNTER_CLOCKWISE
+    };
+
     PPipelineDesc desc = {0};
 
     desc.layout = default_skybox_pipeline_layout(pigment, bindless);
@@ -217,6 +228,8 @@ PPipelineDesc default_skybox_pipeline_desc(Pigment* pigment, PStdBindless* bindl
     desc.topology           = P_TOPOLOGY_TRIANGLE_LIST;
     desc.blend_attachments  = NULL;
     desc.sample_count       = samples;
+    desc.depth_state        = &depth;
+    desc.rasterization      = &rasterization;
 
     return desc;
 }
@@ -247,6 +260,17 @@ static PLayout* default_crt_pipeline_layout(Pigment* pigment, PStdBindless* bind
 
 PPipelineDesc default_crt_pipeline_desc(Pigment* pigment, PStdBindless* bindless, const PFormat* color_formats, uint32_t color_format_count, PFormat depth_format, PSampleCount samples)
 {
+    static const PDepthState depth = {
+        .test       = P_FALSE,
+        .write      = P_FALSE,
+        .compare_op = P_COMPARE_OP_ALWAYS
+    };
+
+    static const PRasterizationState rasterization = {
+        .cull_mode  = P_CULL_MODE_NONE,
+        .front_face = P_FRONT_FACE_COUNTER_CLOCKWISE
+    };
+
     PPipelineDesc desc = {0};
 
     desc.layout = default_crt_pipeline_layout(pigment, bindless);
@@ -265,6 +289,9 @@ PPipelineDesc default_crt_pipeline_desc(Pigment* pigment, PStdBindless* bindless
     desc.topology           = P_TOPOLOGY_TRIANGLE_LIST;
     desc.blend_attachments  = NULL;
     desc.sample_count       = samples;
+
+    desc.depth_state   = &depth;
+    desc.rasterization = &rasterization;
 
     return desc;
 }

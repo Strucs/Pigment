@@ -23,23 +23,6 @@ extern "C" {
 
 #include "defines.h"
 
-typedef enum PStencilOp {
-    P_STENCIL_OP_KEEP                = 0,
-    P_STENCIL_OP_ZERO                = 1,
-    P_STENCIL_OP_REPLACE             = 2,
-    P_STENCIL_OP_INCREMENT_AND_CLAMP = 3,
-    P_STENCIL_OP_DECREMENT_AND_CLAMP = 4,
-    P_STENCIL_OP_INVERT              = 5,
-    P_STENCIL_OP_INCREMENT_AND_WRAP  = 6,
-    P_STENCIL_OP_DECREMENT_AND_WRAP  = 7,
-} PStencilOp;
-
-typedef enum PStencilFaceFlags {
-    P_STENCIL_FACE_FRONT_BIT      = 1U,
-    P_STENCIL_FACE_BACK_BIT       = 2U,
-    P_STENCIL_FACE_FRONT_AND_BACK = 3U,
-} PStencilFaceFlags;
-
 typedef enum PTopology {
     P_TOPOLOGY_POINT_LIST     = 0,
     P_TOPOLOGY_LINE_LIST      = 1,
@@ -54,18 +37,6 @@ typedef enum PPolygonMode {
     P_POLYGON_MODE_LINE  = 1,
     P_POLYGON_MODE_POINT = 2,
 } PPolygonMode;
-
-typedef enum PCullMode {
-    P_CULL_MODE_NONE           = 0U,
-    P_CULL_MODE_FRONT          = 1U,
-    P_CULL_MODE_BACK           = 2U,
-    P_CULL_MODE_FRONT_AND_BACK = 3U,
-} PCullMode;
-
-typedef enum PFrontFace {
-    P_FRONT_FACE_COUNTER_CLOCKWISE = 0,
-    P_FRONT_FACE_CLOCKWISE         = 1,
-} PFrontFace;
 
 typedef enum PBlendMode {
     P_BLEND_MODE_OPAQUE              = 0,
@@ -238,7 +209,16 @@ typedef struct PPipelineDesc {
     uint32_t vertex_attribute_count;
 
     const char* name;
-    PBool disable_depth_write;    // Depth writes are enabled by default.
+    PBool disable_depth_write;    // Applies when depth_state is NULL.
+
+    // Optional states borrowed during pipeline creation.
+
+    const PDepthState* depth_state;              // NULL enables the GREATER test.
+    const PStencilState* stencil;                // NULL disables stencil testing.
+    const PDepthBoundsState* depth_bounds;       // NULL disables bounds testing.
+    const PRasterizationState* rasterization;    // NULL uses CCW front faces and back-face culling.
+
+    uint32_t viewport_count;    // Fixed count without extended dynamic state. 0 means 1.
 } PPipelineDesc;
 
 typedef struct PComputePipelineDesc {

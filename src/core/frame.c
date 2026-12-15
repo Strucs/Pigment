@@ -1142,15 +1142,25 @@ PResult pigment_cancel_frame(Pigment* pigment, PFrame* frame)
     return pigment_device_lost(pigment) ? PIGMENT_ERROR_DEVICE_LOST : PIGMENT_SUCCESS;
 }
 
+static PBool uses_static_rasterizer_discard(const Pigment* pigment, const PCommandBuffer* cmd)
+{
+    return !pigment->device->capabilities.extended_dynamic_state2
+           && cmd->graphics_pipeline != NULL && cmd->graphics_pipeline->state.rasterization.discard;
+}
+
 void pigment_cmd_set_depth(Pigment* pigment, PCommandBuffer* cmd, PBool test, PBool write, PCompareOp op)
 {
-    if(pigment == NULL || cmd == NULL)
+    if(pigment == NULL || cmd == NULL || uses_static_rasterizer_discard(pigment, cmd))
     {
         return;
     }
     if(!pigment->device->capabilities.extended_dynamic_state)
     {
-        if(test && write && (VkCompareOp) op == VK_COMPARE_OP_GREATER)
+        const PDepthState* depth = cmd->graphics_pipeline != NULL ? &cmd->graphics_pipeline->state.depth : NULL;
+        if(depth != NULL
+               ? (test != P_FALSE) == (depth->test != P_FALSE)
+                     && (write != P_FALSE) == (depth->write != P_FALSE) && op == depth->compare_op
+               : test && write && op == P_COMPARE_OP_GREATER)
         {
             return;
         }
@@ -1173,7 +1183,10 @@ void pigment_cmd_set_cull(Pigment* pigment, PCommandBuffer* cmd, PCullMode mode,
     }
     if(!pigment->device->capabilities.extended_dynamic_state)
     {
-        if((VkCullModeFlags) mode == VK_CULL_MODE_BACK_BIT && (VkFrontFace) face == VK_FRONT_FACE_COUNTER_CLOCKWISE)
+        const PRasterizationState* raster = cmd->graphics_pipeline != NULL ? &cmd->graphics_pipeline->state.rasterization : NULL;
+        if(raster != NULL
+               ? mode == raster->cull_mode && face == raster->front_face
+               : mode == P_CULL_MODE_BACK && face == P_FRONT_FACE_COUNTER_CLOCKWISE)
         {
             return;
         }
@@ -1219,7 +1232,8 @@ void pigment_cmd_set_rasterizer_discard(Pigment* pigment, PCommandBuffer* cmd, P
     }
     if(!pigment->device->capabilities.extended_dynamic_state2)
     {
-        if(!enable)
+        const PBool enabled = cmd->graphics_pipeline != NULL && cmd->graphics_pipeline->state.rasterization.discard != P_FALSE;
+        if((enable != P_FALSE) == enabled)
         {
             return;
         }
@@ -1233,13 +1247,14 @@ void pigment_cmd_set_rasterizer_discard(Pigment* pigment, PCommandBuffer* cmd, P
 
 void pigment_cmd_set_stencil_test(Pigment* pigment, PCommandBuffer* cmd, PBool enable)
 {
-    if(pigment == NULL || cmd == NULL)
+    if(pigment == NULL || cmd == NULL || uses_static_rasterizer_discard(pigment, cmd))
     {
         return;
     }
     if(!pigment->device->capabilities.extended_dynamic_state)
     {
-        if(!enable)
+        const PBool enabled = cmd->graphics_pipeline != NULL && cmd->graphics_pipeline->state.stencil.test != P_FALSE;
+        if((enable != P_FALSE) == enabled)
         {
             return;
         }
@@ -1251,16 +1266,26 @@ void pigment_cmd_set_stencil_test(Pigment* pigment, PCommandBuffer* cmd, PBool e
     vkCmdSetStencilTestEnable(cmd->buffer, enable ? VK_TRUE : VK_FALSE);
 }
 
+static PBool stencil_ops_match(const PStencilFaceState* state, PStencilOp fail_op, PStencilOp pass_op, PStencilOp depth_fail_op, PCompareOp compare_op)
+{
+    return state->fail_op == fail_op && state->pass_op == pass_op
+           && state->depth_fail_op == depth_fail_op && state->compare_op == compare_op;
+}
+
 void pigment_cmd_set_stencil_op(Pigment* pigment, PCommandBuffer* cmd, PStencilFaceFlags faces, PStencilOp fail_op, PStencilOp pass_op, PStencilOp depth_fail_op, PCompareOp compare_op)
 {
-    if(pigment == NULL || cmd == NULL)
+    if(pigment == NULL || cmd == NULL || uses_static_rasterizer_discard(pigment, cmd))
     {
         return;
     }
     if(!pigment->device->capabilities.extended_dynamic_state)
     {
-        if((VkStencilOp) fail_op == VK_STENCIL_OP_KEEP && (VkStencilOp) pass_op == VK_STENCIL_OP_KEEP
-           && (VkStencilOp) depth_fail_op == VK_STENCIL_OP_KEEP && (VkCompareOp) compare_op == VK_COMPARE_OP_ALWAYS)
+        const PStencilFaceState defaults = {.compare_op = P_COMPARE_OP_ALWAYS};
+        const PPipeline* pipeline        = cmd->graphics_pipeline;
+        const PStencilFaceState* front   = pipeline != NULL ? &pipeline->state.stencil.front : &defaults;
+        const PStencilFaceState* back    = pipeline != NULL ? &pipeline->state.stencil.back : &defaults;
+        if((!(faces & P_STENCIL_FACE_FRONT_BIT) || stencil_ops_match(front, fail_op, pass_op, depth_fail_op, compare_op))
+           && (!(faces & P_STENCIL_FACE_BACK_BIT) || stencil_ops_match(back, fail_op, pass_op, depth_fail_op, compare_op)))
         {
             return;
         }
@@ -1274,7 +1299,7 @@ void pigment_cmd_set_stencil_op(Pigment* pigment, PCommandBuffer* cmd, PStencilF
 
 void pigment_cmd_set_stencil_compare_mask(Pigment* pigment, PCommandBuffer* cmd, PStencilFaceFlags faces, uint32_t mask)
 {
-    if(pigment == NULL || cmd == NULL)
+    if(pigment == NULL || cmd == NULL || uses_static_rasterizer_discard(pigment, cmd))
     {
         return;
     }
@@ -1283,7 +1308,7 @@ void pigment_cmd_set_stencil_compare_mask(Pigment* pigment, PCommandBuffer* cmd,
 
 void pigment_cmd_set_stencil_write_mask(Pigment* pigment, PCommandBuffer* cmd, PStencilFaceFlags faces, uint32_t mask)
 {
-    if(pigment == NULL || cmd == NULL)
+    if(pigment == NULL || cmd == NULL || uses_static_rasterizer_discard(pigment, cmd))
     {
         return;
     }
@@ -1292,7 +1317,7 @@ void pigment_cmd_set_stencil_write_mask(Pigment* pigment, PCommandBuffer* cmd, P
 
 void pigment_cmd_set_stencil_reference(Pigment* pigment, PCommandBuffer* cmd, PStencilFaceFlags faces, uint32_t reference)
 {
-    if(pigment == NULL || cmd == NULL)
+    if(pigment == NULL || cmd == NULL || uses_static_rasterizer_discard(pigment, cmd))
     {
         return;
     }
@@ -1305,9 +1330,9 @@ void pigment_cmd_set_viewport(Pigment* pigment, PCommandBuffer* cmd, const PView
     {
         return;
     }
-    if(!pigment->device->capabilities.extended_dynamic_state && count != 1)
+    if(count > pigment->device->max_viewports || (count > 1 && !pigment->device->features[P_FEATURE_MULTI_VIEWPORT]))
     {
-        PLOG_ERROR(pigment, "Multiple viewports or scissors require extended dynamic state.");
+        PLOG_ERROR(pigment, "Unsupported viewport or scissor count %u.", count);
         cmd->recording_failed = P_TRUE;
         return;
     }
@@ -1346,9 +1371,9 @@ void pigment_cmd_set_scissor(Pigment* pigment, PCommandBuffer* cmd, const PSciss
         return;
     }
 
-    if(!pigment->device->capabilities.extended_dynamic_state && count != 1)
+    if(count > pigment->device->max_viewports || (count > 1 && !pigment->device->features[P_FEATURE_MULTI_VIEWPORT]))
     {
-        PLOG_ERROR(pigment, "Multiple viewports or scissors require extended dynamic state.");
+        PLOG_ERROR(pigment, "Unsupported viewport or scissor count %u.", count);
         cmd->recording_failed = P_TRUE;
         return;
     }
@@ -1382,9 +1407,17 @@ void pigment_cmd_set_depth_bias(Pigment* pigment, PCommandBuffer* cmd, PBool ena
     {
         return;
     }
+    if(enable && clamp != 0.0f && !pigment->device->features[P_FEATURE_DEPTH_BIAS_CLAMP])
+    {
+        PLOG_ERROR(pigment, "Nonzero depth bias clamp requires P_FEATURE_DEPTH_BIAS_CLAMP.");
+        return;
+    }
     if(!pigment->device->capabilities.extended_dynamic_state2)
     {
-        if(!enable)
+        const PDepthBiasState* bias = cmd->graphics_pipeline != NULL ? &cmd->graphics_pipeline->state.rasterization.depth_bias : NULL;
+        const PBool enabled         = bias != NULL && bias->enable != P_FALSE;
+        if((enable != P_FALSE) == enabled
+           && (!enable || (constant == bias->constant && clamp == bias->clamp && slope == bias->slope)))
         {
             return;
         }
@@ -1393,11 +1426,6 @@ void pigment_cmd_set_depth_bias(Pigment* pigment, PCommandBuffer* cmd, PBool ena
         return;
     }
 
-    if(enable && clamp != 0.0f && !pigment->device->features[P_FEATURE_DEPTH_BIAS_CLAMP])
-    {
-        PLOG_ERROR(pigment, "Nonzero depth bias clamp requires P_FEATURE_DEPTH_BIAS_CLAMP.");
-        return;
-    }
     vkCmdSetDepthBiasEnable(cmd->buffer, enable ? VK_TRUE : VK_FALSE);
     if(enable)
     {
@@ -1407,13 +1435,23 @@ void pigment_cmd_set_depth_bias(Pigment* pigment, PCommandBuffer* cmd, PBool ena
 
 void pigment_cmd_set_depth_bounds(Pigment* pigment, PCommandBuffer* cmd, PBool enable, float min, float max)
 {
-    if(cmd == NULL || pigment == NULL)
+    if(cmd == NULL || pigment == NULL || uses_static_rasterizer_discard(pigment, cmd))
     {
+        return;
+    }
+    if(!pigment->device->features[P_FEATURE_DEPTH_BOUNDS_TEST])
+    {
+        if(enable)
+        {
+            PLOG_ERROR(pigment, "Depth bounds test requires P_FEATURE_DEPTH_BOUNDS_TEST.");
+        }
         return;
     }
     if(!pigment->device->capabilities.extended_dynamic_state)
     {
-        if(!enable)
+        const PDepthBoundsState* bounds = cmd->graphics_pipeline != NULL ? &cmd->graphics_pipeline->state.depth_bounds : NULL;
+        const PBool enabled             = bounds != NULL && bounds->enable != P_FALSE;
+        if((enable != P_FALSE) == enabled && (!enable || (min == bounds->min && max == bounds->max)))
         {
             return;
         }
@@ -1422,11 +1460,6 @@ void pigment_cmd_set_depth_bounds(Pigment* pigment, PCommandBuffer* cmd, PBool e
         return;
     }
 
-    if(enable && !pigment->device->features[P_FEATURE_DEPTH_BOUNDS_TEST])
-    {
-        PLOG_ERROR(pigment, "Depth bounds test requires P_FEATURE_DEPTH_BOUNDS_TEST.");
-        return;
-    }
     vkCmdSetDepthBoundsTestEnable(cmd->buffer, enable ? VK_TRUE : VK_FALSE);
     if(enable)
     {

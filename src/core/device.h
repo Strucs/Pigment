@@ -60,6 +60,7 @@ typedef struct PDeviceLimits {
     uint32_t max_mesh_output_vertices;
     uint32_t max_mesh_output_primitives;
     uint32_t max_mesh_multiview_view_count;
+    uint32_t max_viewports;
 } PDeviceLimits;
 
 /**

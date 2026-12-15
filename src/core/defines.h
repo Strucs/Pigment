@@ -115,6 +115,8 @@ typedef enum PFeature {
     P_FEATURE_SYNCHRONIZATION2,
     P_FEATURE_MAINTENANCE4,
     P_FEATURE_EXTENDED_DYNAMIC_STATE,
+    P_FEATURE_MULTI_VIEWPORT,
+    P_FEATURE_EXTENDED_DYNAMIC_STATE_2,
 
     P_FEATURE_COUNT    // size of the device feature array
 } PFeature;
@@ -457,6 +459,80 @@ typedef enum PCompareOp {
     P_COMPARE_OP_GREATER_OR_EQUAL = 6,
     P_COMPARE_OP_ALWAYS           = 7,
 } PCompareOp;
+
+/**
+ * @brief Depth state applied when a graphics pipeline is bound.
+ */
+typedef struct PDepthState {
+    PBool test;
+    PBool write;
+    PCompareOp compare_op;
+} PDepthState;
+
+typedef struct PDepthBoundsState {
+    PBool enable;
+    float min;
+    float max;
+} PDepthBoundsState;
+
+typedef enum PStencilOp {
+    P_STENCIL_OP_KEEP                = 0,
+    P_STENCIL_OP_ZERO                = 1,
+    P_STENCIL_OP_REPLACE             = 2,
+    P_STENCIL_OP_INCREMENT_AND_CLAMP = 3,
+    P_STENCIL_OP_DECREMENT_AND_CLAMP = 4,
+    P_STENCIL_OP_INVERT              = 5,
+    P_STENCIL_OP_INCREMENT_AND_WRAP  = 6,
+    P_STENCIL_OP_DECREMENT_AND_WRAP  = 7,
+} PStencilOp;
+
+typedef enum PStencilFaceFlags {
+    P_STENCIL_FACE_FRONT_BIT      = 1U,
+    P_STENCIL_FACE_BACK_BIT       = 2U,
+    P_STENCIL_FACE_FRONT_AND_BACK = 3U,
+} PStencilFaceFlags;
+
+typedef struct PStencilFaceState {
+    PStencilOp fail_op;
+    PStencilOp pass_op;
+    PStencilOp depth_fail_op;
+    PCompareOp compare_op;
+    uint32_t compare_mask;
+    uint32_t write_mask;
+    uint32_t reference;
+} PStencilFaceState;
+
+typedef struct PStencilState {
+    PBool test;
+    PStencilFaceState front;
+    PStencilFaceState back;
+} PStencilState;
+
+typedef enum PCullMode {
+    P_CULL_MODE_NONE           = 0U,
+    P_CULL_MODE_FRONT          = 1U,
+    P_CULL_MODE_BACK           = 2U,
+    P_CULL_MODE_FRONT_AND_BACK = 3U,
+} PCullMode;
+
+typedef enum PFrontFace {
+    P_FRONT_FACE_COUNTER_CLOCKWISE = 0,
+    P_FRONT_FACE_CLOCKWISE         = 1,
+} PFrontFace;
+
+typedef struct PDepthBiasState {
+    PBool enable;
+    float constant;
+    float clamp;
+    float slope;
+} PDepthBiasState;
+
+typedef struct PRasterizationState {
+    PCullMode cull_mode;
+    PFrontFace front_face;
+    PBool discard;
+    PDepthBiasState depth_bias;
+} PRasterizationState;
 
 typedef enum PPipelineStage {
     P_PIPELINE_STAGE_NONE                        = 0U,

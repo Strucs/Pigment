@@ -223,6 +223,7 @@ struct PDevice {
     PBool features[P_FEATURE_COUNT];
     float line_width_range[2];
     uint32_t max_draw_indirect_count;
+    uint32_t max_viewports;
     PMeshShaderLimits mesh_limits;
 };
 
@@ -270,12 +271,20 @@ typedef enum PPipelineType {
     P_PIPELINE_TYPE_COMPUTE,
 } PPipelineType;
 
+typedef struct PPipelineState {
+    PDepthState depth;
+    PStencilState stencil;
+    PDepthBoundsState depth_bounds;
+    PRasterizationState rasterization;
+    PBool stencil_configured;
+} PPipelineState;
+
 struct PPipeline {
     VkPipeline pipeline;
     PLayout* layout;
     PPipelineType type;
     PShaderStageFlags stage_flags;
-    PBool disable_depth_write;
+    PPipelineState state;
     PResourceTracker tracker;
 };
 
@@ -312,6 +321,7 @@ struct PPipelineBuild {
     VkPipelineRasterizationStateCreateInfo rasterizer;
     VkPipelineMultisampleStateCreateInfo multisample;
     VkPipelineDepthStencilStateCreateInfo depth_stencil;
+    PPipelineState state;
     VkPipelineColorBlendAttachmentState* blend_attachments;
     uint32_t blend_attachment_count;
     VkPipelineColorBlendStateCreateInfo color_blend;
@@ -358,6 +368,7 @@ struct PCommandBuffer {
     // Graphics bindings are unaffected by compute pipeline binds.
     PPipelineType graphics_pipeline_type;
     PShaderStageFlags graphics_shader_stages;
+    const PPipeline* graphics_pipeline;
 
     PCommandBuffer* next_retired;
 };
