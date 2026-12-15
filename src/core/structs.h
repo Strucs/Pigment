@@ -215,6 +215,7 @@ struct PDevice {
     VkDevice logical_device;
     uint32_t api_version;
     PDeviceCapabilities capabilities;
+    PBool wait_idle_for_address_buffer_destruction;
     PDeviceQueue* queues;
     uint32_t queue_count;
     PQueueRange* queue_ranges;

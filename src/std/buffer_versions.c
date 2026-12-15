@@ -92,21 +92,23 @@ PBuffer* acquire_buffer_version(Pigment* pigment, PStdBufferVersions* buffers, u
 
 PStdBufferVersion* retain_buffer_version(Pigment* pigment, PStdBufferVersions* buffers)
 {
-    // Keep the current version and release older buffers once their uses finish.
-    PStdBufferVersion** link = &buffers->versions;
-    while(*link != NULL)
+    if(!buffers->keep_idle_versions)
     {
-        PStdBufferVersion* version = *link;
-        if(version != buffers->current
-           && atomic_load_explicit(&version->references, memory_order_acquire) == 1
-           && pigment_buffer_idle(pigment, version->buffer))
+        PStdBufferVersion** link = &buffers->versions;
+        while(*link != NULL)
         {
-            *link = version->next;
-            pigment_std_release_buffer_version(pigment, version);
-        }
-        else
-        {
-            link = &version->next;
+            PStdBufferVersion* version = *link;
+            if(version != buffers->current
+               && atomic_load_explicit(&version->references, memory_order_acquire) == 1
+               && pigment_buffer_idle(pigment, version->buffer))
+            {
+                *link = version->next;
+                pigment_std_release_buffer_version(pigment, version);
+            }
+            else
+            {
+                link = &version->next;
+            }
         }
     }
 

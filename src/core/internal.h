@@ -367,6 +367,7 @@ PBool drain_deletion_queue(Pigment* pigment, PDeletionMode mode, uint64_t* destr
 PDeletionNode* create_tracker_deletion(Pigment* pigment);
 PDeletionNode* create_resource_deletion(Pigment* pigment);
 void defer_destroy_node(Pigment* pigment, PDeletionNode* node, PDestroyFn destroy_fn, void* resource);
+void require_device_idle_for_deletion(PResourceTracker* tracker);
 void prepare_swapchain_deletion(PSwapchain* swapchain);
 
 // allocator.c

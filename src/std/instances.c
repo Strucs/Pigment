@@ -48,6 +48,9 @@ PInstances* pigment_std_create_instances(Pigment* pigment, const PInstancesDesc*
         return NULL;
     }
 
+    // Reuse idle buffers across batches and frames.
+    instances->buffers.keep_idle_versions = P_TRUE;
+
     instances->data = P_NEW_ARRAY_FOR_OBJECT(pigment, instances->data, (uint32_t) blocks);
     if(instances->data == NULL)
     {

@@ -86,6 +86,11 @@ PBuffer* pigment_create_buffer(Pigment* pigment, const PBufferDesc* desc)
         return NULL;
     }
 
+    if(pigment->device->wait_idle_for_address_buffer_destruction && (vk_usage & VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT))
+    {
+        require_device_idle_for_deletion(&buffer->tracker);
+    }
+
     set_object_name(pigment, VK_OBJECT_TYPE_BUFFER, (uint64_t) buffer->buffer, desc->name);
 
     buffer->size         = desc->size;
@@ -94,23 +99,22 @@ PBuffer* pigment_create_buffer(Pigment* pigment, const PBufferDesc* desc)
     if((buffer->memory_flags & alloc_info.required_flags) != alloc_info.required_flags)
     {
         PLOG_ERROR(pigment, "Buffer allocation does not satisfy required memory flags (required=%u, actual=%u).", (unsigned int) alloc_info.required_flags, (unsigned int) buffer->memory_flags);
-        alloc->destroy_buffer(alloc->user_data, buffer->buffer, buffer->allocation);
-        pigment_resource_tracker_destroy(pigment, &buffer->tracker);
-        P_FREE(pigment, buffer);
+        pigment_destroy_buffer(pigment, buffer);
         return NULL;
     }
 
     if(buffer->memory_flags & VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT)
     {
-        result = alloc->map(alloc->user_data, buffer->allocation, &buffer->mapped);
-        if(device_result(pigment, result) != PIGMENT_SUCCESS || buffer->mapped == NULL)
+        void* mapped = NULL;
+        result       = alloc->map(alloc->user_data, buffer->allocation, &mapped);
+        if(device_result(pigment, result) != PIGMENT_SUCCESS || mapped == NULL)
         {
-            PLOG_ERROR(pigment, "Failed to map buffer (result=%d, mapped=%p).", result, buffer->mapped);
-            alloc->destroy_buffer(alloc->user_data, buffer->buffer, buffer->allocation);
-            pigment_resource_tracker_destroy(pigment, &buffer->tracker);
-            P_FREE(pigment, buffer);
+            PLOG_ERROR(pigment, "Failed to map buffer (result=%d, mapped=%p).", result, mapped);
+            pigment_destroy_buffer(pigment, buffer);
             return NULL;
         }
+
+        buffer->mapped = mapped;
     }
 
     if(desc->usage & P_BUFFER_USAGE_SHADER_ADDRESS)

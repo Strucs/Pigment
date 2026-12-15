@@ -70,8 +70,8 @@ PIGMENT_API void pigment_defer_destroy_tracked(Pigment* pigment, PDestroyFn dest
  * @brief Run pending destroys whose GPU work has completed.
  *
  * pigment_wait_idle also collects with the device already idle.
- * May block while waiting for presentation to finish. Serialize this call with
- * submissions and presentation on all queues.
+ * May wait for device idle. Serialize this call with submissions and presentation
+ * on all queues.
  *
  * @param pigment Pigment instance.
  */
@@ -80,12 +80,11 @@ PIGMENT_API void pigment_drain_pending(Pigment* pigment);
 /**
  * @brief Collect ready destructions without waiting for GPU work.
  *
- * Unfinished GPU uses remain queued. Swapchains without presentation fences need
- * pigment_drain_pending or pigment_wait_idle to be released.
+ * Unfinished GPU uses and destroys requiring device idle remain queued.
  *
  * @param pigment Pigment instance.
  *
- * @return P_FALSE if a ready swapchain needs a global wait, otherwise P_TRUE.
+ * @return P_FALSE if a ready destroy requires device idle, otherwise P_TRUE.
  */
 PIGMENT_API PBool pigment_try_drain_pending(Pigment* pigment);
 

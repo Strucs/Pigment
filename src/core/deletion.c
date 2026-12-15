@@ -82,6 +82,7 @@ struct PDeletionQueue {
     uint64_t node_stride;
 };
 
+static PDeletionState device_idle_required(Pigment* pigment, void* resource);
 static PDeletionState swapchain_ready(Pigment* pigment, void* resource);
 static PDeletionState entry_ready(Pigment* pigment, const PDeletionNode* node);
 static void collect_active_targets(Pigment* pigment, PDeletionNode* node);
@@ -347,6 +348,17 @@ void defer_destroy_node(Pigment* pigment, PDeletionNode* node, PDestroyFn destro
     prepend_chain(pigment->deletions, node, node);
 }
 
+void require_device_idle_for_deletion(PResourceTracker* tracker)
+{
+    tracker->deletion->entry.ready_fn = device_idle_required;
+}
+
+static PDeletionState device_idle_required(Pigment* pigment, void* resource)
+{
+    (void) resource;
+    return pigment_device_lost(pigment) ? P_DELETION_READY : P_DELETION_WAIT_REQUIRED;
+}
+
 void prepare_swapchain_deletion(PSwapchain* swapchain)
 {
     PDeletionNode* node        = swapchain->tracker.deletion;
@@ -486,7 +498,7 @@ PBool drain_deletion_queue(Pigment* pigment, PDeletionMode mode, uint64_t* destr
 
                 if(idle_result != VK_SUCCESS && idle_result != VK_ERROR_DEVICE_LOST)
                 {
-                    PLOG_ERROR(pigment, "Failed to wait for swapchain destruction (result: %d).", idle_result);
+                    PLOG_ERROR(pigment, "Failed to wait for deferred destruction (result: %d).", idle_result);
                 }
             }
 

@@ -1356,6 +1356,22 @@ PDevice* create_device(Pigment* pigment)
         goto ERROR;
     }
 
+    if(device->api_version >= VK_API_VERSION_1_2
+       || extension_available(available_extensions, available_extension_count, VK_KHR_DRIVER_PROPERTIES_EXTENSION_NAME))
+    {
+        VkPhysicalDeviceDriverProperties driver = {
+            .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DRIVER_PROPERTIES
+        };
+
+        VkPhysicalDeviceProperties2 properties = {
+            .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2,
+            .pNext = &driver,
+        };
+
+        vkGetPhysicalDeviceProperties2(device->physical_device, &properties);
+        device->wait_idle_for_address_buffer_destruction = driver.driverID == VK_DRIVER_ID_MOLTENVK;
+    }
+
     default_opt_count += compatibility_extensions(device->api_version, available_extensions, available_extension_count, default_opt_extensions + default_opt_count);
     if(device->api_version >= VK_API_VERSION_1_3)
     {

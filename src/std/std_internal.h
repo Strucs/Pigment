@@ -44,6 +44,7 @@ typedef struct PStdBufferVersions {
     PStdBufferVersion* versions;
     PDeviceQueue** shared_queues;
     uint32_t shared_queue_count;
+    PBool keep_idle_versions;
 } PStdBufferVersions;
 
 // Keep CPU instance storage aligned for shader data while using the array macros.
